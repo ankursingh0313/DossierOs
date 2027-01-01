@@ -18,7 +18,7 @@ export default function GitWidget() {
   if (loading || (!data && !error)) {
     return (
       <div
-        className={`w-[340px] sm:w-[420px] p-4 flex items-center justify-center gap-2.5 text-xs font-mono ${surface.textSecondary}`}
+        className={`w-[330px] sm:w-[420px] max-w-full p-4 flex items-center justify-center gap-2.5 text-xs font-mono ${surface.textSecondary}`}
       >
         <div
           className={`w-4 h-4 border-2 border-t-transparent rounded-full animate-spin ${
@@ -34,7 +34,7 @@ export default function GitWidget() {
   if (error || !data) {
     return (
       <div
-        className={`w-[340px] sm:w-[420px] p-4 text-xs ${
+        className={`w-[330px] sm:w-[420px] max-w-full p-4 text-xs ${
           isLight ? 'text-red-600' : 'text-red-400'
         }`}
       >
@@ -47,7 +47,7 @@ export default function GitWidget() {
 
   return (
     <div
-      className={`w-[340px] sm:w-[440px] p-4 flex flex-col gap-3 ${surface.textPrimary}`}
+      className={`w-[330px] sm:w-[440px] max-w-full p-4 flex flex-col gap-3 ${surface.textPrimary}`}
     >
       {/* Header */}
       <div className="flex flex-wrap justify-between items-center gap-2 text-xs">

@@ -84,6 +84,7 @@ function detectGPU(): string {
       .replace(/Direct3D.*|OpenGL.*|Vulkan.*/i, '')
       .trim()
 
+    if (!cleaned) return 'N/A'
     return cleaned.length > 24 ? `${cleaned.slice(0, 22)}…` : cleaned
   } catch {
     return 'N/A'
@@ -326,10 +327,10 @@ export default function SystemInfo() {
   return (
     <aside
       aria-label="System information and total visits"
-      className={`fixed top-4 right-4 z-0 w-[264px] rounded-2xl border backdrop-blur-sm p-3.5 select-none pointer-events-none transition-colors duration-200 ${
+      className={`relative w-full sm:fixed sm:top-4 sm:right-4 z-0 sm:w-[264px] rounded-2xl border backdrop-blur-sm p-3.5 select-none sm:pointer-events-none transition-colors duration-200 ${
         isLight
-          ? 'bg-white/[0.7] border-slate-300/70 text-slate-900'
-          : 'bg-white/[0.01] border-white/10 text-white'
+          ? 'bg-white/[0.78] border-slate-300/70 text-slate-900'
+          : 'bg-white/[0.04] border-white/10 text-white'
       }`}
       style={{
         boxShadow: `0 8px 24px rgba(0, 0, 0, ${isLight ? '0.08' : '0.28'}), 0 0 14px rgba(${accentRgbClean}, 0.12)`,
