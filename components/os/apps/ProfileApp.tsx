@@ -208,7 +208,7 @@ export default function ProfileApp() {
               </div>
 
               {/* Accent Block with Dot Matrix and Cursor Badge */}
-              <div className="relative -ml-3 -mt-8 sm:-mt-10 group">
+              <div className="relative ml-2 sm:-ml-3 -mt-6 sm:-mt-10 group">
                 <div
                   className="w-16 h-20 md:w-20 md:h-24 rounded-2xl shadow-xl transform rotate-3 hover:rotate-0 transition-transform duration-300 flex flex-col justify-between p-2 overflow-hidden"
                   style={{ backgroundColor: theme.rgb }}

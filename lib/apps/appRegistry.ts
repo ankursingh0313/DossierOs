@@ -164,7 +164,7 @@ export const APP_REGISTRY: Record<string, OSAppItem> = {
     iconKey: 'calculator',
     installed: true,
     defaultWidth: 390,
-    defaultHeight: 540,
+    defaultHeight: 590,
     routeOrView: 'calculator',
   },
   drives: {

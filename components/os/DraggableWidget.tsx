@@ -41,12 +41,12 @@ export default function DraggableWidget({ id, children }: DraggableWidgetProps) 
   const applyRatioPosition = useCallback(() => {
     if (!widgetRef.current || isDragging.current) return
     const rect = widgetRef.current.getBoundingClientRect()
-    const maxX = Math.max(1, window.innerWidth - rect.width - 20)
-    const maxY = Math.max(1, window.innerHeight - rect.height - 20)
+    const maxX = Math.max(10, window.innerWidth - rect.width - 20)
+    const maxY = Math.max(10, window.innerHeight - rect.height - 132)
 
     const { xRatio, yRatio } = ratioRef.current
-    const newX = Math.round(xRatio * maxX)
-    const newY = Math.round(yRatio * maxY)
+    const newX = Math.max(10, Math.round(xRatio * maxX))
+    const newY = Math.max(10, Math.round(yRatio * maxY))
 
     widgetRef.current.style.transform = `translate3d(${newX}px, ${newY}px, 0px)`
   }, [])
