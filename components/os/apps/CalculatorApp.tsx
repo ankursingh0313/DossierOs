@@ -177,14 +177,15 @@ export default function CalculatorApp() {
       handleClearAll()
       return
     }
-    if (waitingForOperand) return
+    if (waitingForOperand && operator !== null) return
 
     if (display.length <= 1 || (display.length === 2 && display.startsWith('-'))) {
       setDisplay('0')
     } else {
       setDisplay(display.slice(0, -1))
     }
-  }, [display, waitingForOperand, handleClearAll])
+    setWaitingForOperand(false)
+  }, [display, waitingForOperand, operator, handleClearAll])
 
   const handleOperator = useCallback(
     (nextOp: Operator) => {
@@ -314,7 +315,7 @@ export default function CalculatorApp() {
     <div
       tabIndex={0}
       onKeyDown={handleKeyDown}
-      className={`h-full w-full overflow-y-auto outline-none select-none transition-colors duration-200 p-4 sm:p-6 flex items-center justify-center ${surface.appBg} ${surface.textPrimary}`}
+      className={`h-full w-full overflow-y-auto outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white/25 select-none transition-colors duration-200 p-3 sm:p-4 flex items-center justify-center ${surface.appBg} ${surface.textPrimary}`}
     >
       <div
         className={`w-full max-w-[360px] rounded-2xl border p-4 flex flex-col gap-3.5 shadow-xl ${

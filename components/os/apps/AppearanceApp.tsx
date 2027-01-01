@@ -527,12 +527,12 @@ export default function AppearanceApp() {
         <button
           type="button"
           onClick={() => dispatch(toggleMode())}
-          className={`px-4 py-2 rounded-lg text-xs font-medium transition border cursor-pointer ${
+          className={`px-4 py-2.5 sm:py-2 rounded-lg text-xs font-medium transition border cursor-pointer ${
             isLight
-              ? 'bg-slate-900 hover:bg-slate-800 border-slate-900'
+              ? 'bg-slate-900 hover:bg-slate-800 border-slate-900 text-white'
               : 'bg-white/10 hover:bg-white/20 border-white/10'
           }`}
-          style={{ color: currentTheme.rgb }}
+          style={isLight ? undefined : { color: currentTheme.rgb }}
         >
           Toggle {activeMode === 'dark' ? 'Light' : 'Dark'} Mode
         </button>

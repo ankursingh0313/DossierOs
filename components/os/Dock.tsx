@@ -210,11 +210,13 @@ export default function Dock() {
           z-index: 1;
           display: flex;
           align-items: center;
-          justify-content: center;
+          justify-content: safe center;
           width: 100%;
           gap: 0.25rem;
+          padding: 0 0.25rem;
           overflow-x: auto;
           overflow-y: hidden;
+          -webkit-overflow-scrolling: touch;
           scrollbar-width: none;
           -ms-overflow-style: none;
           transition: opacity 0.18s ease, transform 0.25s ease;

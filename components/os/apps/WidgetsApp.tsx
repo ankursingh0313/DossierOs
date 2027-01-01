@@ -118,7 +118,7 @@ export default function WidgetsApp() {
         <span className={`text-[10px] uppercase tracking-wider ${surface.textMuted}`}>
           {meta.previewSubtitle}
         </span>
-        <span className={`text-sm font-mono font-semibold mt-0.5 truncate ${surface.textPrimary}`}>
+        <span className={`text-sm font-mono font-semibold mt-0.5 leading-snug line-clamp-2 ${surface.textPrimary}`}>
           {meta.previewTitle}
         </span>
       </div>

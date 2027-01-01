@@ -191,7 +191,7 @@ export default function EmailApp() {
         </div>
 
         {/* Quick Topic Pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto sm:flex-wrap pb-1 sm:pb-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className="flex items-center flex-wrap gap-1.5">
           <span
             className={`text-[11px] mr-0.5 shrink-0 ${surface.textMuted}`}
           >
@@ -356,7 +356,7 @@ export default function EmailApp() {
             <button
               type="submit"
               disabled={sending}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 sm:py-2 rounded-xl text-xs sm:text-sm font-medium text-white shadow-lg transition transform active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-3 sm:py-2 rounded-xl text-xs sm:text-sm font-medium text-white shadow-lg transition transform active:scale-[0.98] disabled:opacity-50 cursor-pointer"
               style={{
                 backgroundColor: theme.rgb,
                 boxShadow: `0 8px 24px -8px ${theme.rgb}`,

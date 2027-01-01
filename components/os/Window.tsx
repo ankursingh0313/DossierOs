@@ -15,6 +15,8 @@ interface WindowProps {
   defaultHeight?: number
 }
 
+const DESKTOP_DOCK_CLEARANCE = 128
+
 export default function Window({
   id,
   title,
@@ -47,6 +49,7 @@ export default function Window({
   const unmaximizedPos = useRef({ x: 100, y: 100 })
   const unmaximizedSize = useRef({ width: defaultWidth, height: defaultHeight })
   const initializedPosRef = useRef(false)
+  const wasMaximizedRef = useRef(isMaximized)
   const initialIndexRef = useRef(Math.max(0, windowOrder.indexOf(id)))
 
   useEffect(() => {
@@ -65,13 +68,23 @@ export default function Window({
     }
   }, [])
 
-  // Compute safe centered initial position on client mount (desktop only)
+  // Compute safe centered initial position & size on client mount with Dock clearance
   useEffect(() => {
     if (initializedPosRef.current || typeof window === 'undefined') return
     initializedPosRef.current = true
     const idx = initialIndexRef.current
-    const x = Math.max(16, (window.innerWidth - defaultWidth) / 2 + idx * 24)
-    const y = Math.max(16, (window.innerHeight - defaultHeight) / 2 + idx * 24)
+
+    const maxW = Math.max(360, window.innerWidth - 32)
+    const maxH = Math.max(300, window.innerHeight - DESKTOP_DOCK_CLEARANCE - 24)
+    const w = Math.min(defaultWidth, maxW)
+    const h = Math.min(defaultHeight, maxH)
+
+    const availableH = Math.max(0, window.innerHeight - DESKTOP_DOCK_CLEARANCE - h)
+    const x = Math.max(16, Math.min(window.innerWidth - w - 16, (window.innerWidth - w) / 2 + idx * 20))
+    const y = Math.max(16, Math.min(availableH, availableH / 2 + idx * 18))
+
+    setSize({ width: w, height: h })
+    unmaximizedSize.current = { width: w, height: h }
     posRef.current = { x, y }
     unmaximizedPos.current = { x, y }
 
@@ -80,7 +93,41 @@ export default function Window({
     }
   }, [defaultWidth, defaultHeight, isMaximized])
 
-  // Clean up active drag/resize listeners if unmounted mid-interaction
+  // Sync DOM transform whenever maximize state changes (fixes drag + external sudo maximize offset bug!)
+  useEffect(() => {
+    if (!windowRef.current) return
+    if (isMaximized) {
+      if (!wasMaximizedRef.current) {
+        unmaximizedPos.current = { ...posRef.current }
+        unmaximizedSize.current = { ...size }
+      }
+      windowRef.current.style.transform = 'translate3d(0px, 0px, 0px)'
+    } else if (typeof window !== 'undefined' && window.innerWidth >= 640) {
+      posRef.current = { ...unmaximizedPos.current }
+      windowRef.current.style.transform = `translate3d(${posRef.current.x}px, ${posRef.current.y}px, 0px)`
+    } else {
+      windowRef.current.style.transform = ''
+    }
+    wasMaximizedRef.current = isMaximized
+  }, [isMaximized, size])
+
+  // Keep mobile windows cleanly centered when resizing viewport across the 640px breakpoint
+  useEffect(() => {
+    const handleViewportResize = () => {
+      if (!windowRef.current || isMaximized) return
+      if (window.innerWidth < 640) {
+        windowRef.current.style.transform = ''
+      } else {
+        const x = Math.max(16, Math.min(posRef.current.x, window.innerWidth - 160))
+        const y = Math.max(0, Math.min(posRef.current.y, window.innerHeight - 100))
+        posRef.current = { x, y }
+        windowRef.current.style.transform = `translate3d(${x}px, ${y}px, 0px)`
+      }
+    }
+    window.addEventListener('resize', handleViewportResize)
+    return () => window.removeEventListener('resize', handleViewportResize)
+  }, [isMaximized])
+
   useEffect(() => {
     return () => {
       cleanupListenersRef.current?.()
@@ -90,7 +137,6 @@ export default function Window({
 
   if (!isOpen || isMinimized) return null
 
-  // 1. Smooth Dragging Handler
   const handleMouseDownHeader = (e: React.MouseEvent) => {
     dispatch(focusApp(id))
     if (isMaximized || window.innerWidth < 640) return
@@ -105,8 +151,10 @@ export default function Window({
       if (animationFrameId) cancelAnimationFrame(animationFrameId)
 
       animationFrameId = requestAnimationFrame(() => {
-        const newX = moveEvent.clientX - startX
-        const newY = Math.max(0, moveEvent.clientY - startY)
+        const maxX = Math.max(0, window.innerWidth - 120)
+        const maxY = Math.max(0, window.innerHeight - 80)
+        const newX = Math.max(-size.width + 120, Math.min(moveEvent.clientX - startX, maxX))
+        const newY = Math.max(0, Math.min(moveEvent.clientY - startY, maxY))
         posRef.current = { x: newX, y: newY }
 
         if (windowRef.current) {
@@ -129,7 +177,6 @@ export default function Window({
     window.addEventListener('mouseup', cleanup)
   }
 
-  // 2. Smooth rAF-throttled Resize Handler
   const handleMouseDownResize = (e: React.MouseEvent) => {
     e.stopPropagation()
     dispatch(focusApp(id))
@@ -148,8 +195,8 @@ export default function Window({
       if (animationFrameId) cancelAnimationFrame(animationFrameId)
 
       animationFrameId = requestAnimationFrame(() => {
-        const newWidth = Math.max(350, startWidth + (moveEvent.clientX - startX))
-        const newHeight = Math.max(200, startHeight + (moveEvent.clientY - startY))
+        const newWidth = Math.max(350, Math.min(window.innerWidth - 16, startWidth + (moveEvent.clientX - startX)))
+        const newHeight = Math.max(240, Math.min(window.innerHeight - 16, startHeight + (moveEvent.clientY - startY)))
         setSize({ width: newWidth, height: newHeight })
         unmaximizedSize.current = { width: newWidth, height: newHeight }
       })
@@ -170,27 +217,11 @@ export default function Window({
     window.addEventListener('mouseup', cleanup)
   }
 
-  // 3. Toggle Maximize / Fullscreen (synced with Redux dockSlice)
   const toggleMaximize = () => {
     dispatch(focusApp(id))
-    if (!isMaximized) {
-      unmaximizedPos.current = { ...posRef.current }
-      unmaximizedSize.current = { ...size }
-      dispatch(toggleMaximizeApp(id))
-      if (windowRef.current && window.innerWidth >= 640) {
-        windowRef.current.style.transform = 'translate3d(0px, 0px, 0px)'
-      }
-    } else {
-      dispatch(toggleMaximizeApp(id))
-      posRef.current = { ...unmaximizedPos.current }
-      setSize({ ...unmaximizedSize.current })
-      if (windowRef.current && window.innerWidth >= 640) {
-        windowRef.current.style.transform = `translate3d(${posRef.current.x}px, ${posRef.current.y}px, 0px)`
-      }
-    }
+    dispatch(toggleMaximizeApp(id))
   }
 
-  // 4. Touch Dragging Handler
   const handleTouchStartHeader = (e: React.TouchEvent) => {
     if (e.touches.length === 0) return
     dispatch(focusApp(id))
@@ -235,7 +266,6 @@ export default function Window({
     window.addEventListener('touchcancel', cleanup)
   }
 
-  // Keep maximized windows above regular windows while keeping Dock (z-9999) reachable
   const resolvedZIndex = isMaximized
     ? isFocused
       ? 9990
@@ -254,13 +284,14 @@ export default function Window({
       } ${surface.border} ${surface.windowBg} ${surface.textPrimary}
         ${
           isMaximized
-            ? 'fixed inset-0 w-screen h-screen rounded-none top-0 left-0 translate-x-0 bottom-0'
-            : 'fixed top-12 left-1/2 -translate-x-1/2 w-[90vw] h-[75vh] sm:absolute sm:top-0 sm:left-0 sm:translate-x-0 sm:w-[var(--desktop-w)] sm:h-[var(--desktop-h)] rounded-2xl'
+            ? 'fixed inset-0 w-screen h-[100dvh] rounded-none top-0 left-0 translate-x-0 bottom-0'
+            : 'fixed top-3 left-2 right-2 bottom-[5.25rem] sm:bottom-auto sm:right-auto sm:top-0 sm:left-0 sm:w-[var(--desktop-w)] sm:h-[var(--desktop-h)] rounded-2xl'
         }
         ${isFocused ? 'ring-1 ring-[var(--window-ring)]' : 'opacity-95'}
       `}
       style={{
         zIndex: resolvedZIndex,
+        ...(isMaximized ? { transform: 'translate3d(0px, 0px, 0px)' } : {}),
         '--window-ring': theme.rgb,
         '--desktop-w': `${size.width}px`,
         '--desktop-h': `${size.height}px`,
@@ -270,17 +301,22 @@ export default function Window({
       <div
         onMouseDown={handleMouseDownHeader}
         onTouchStart={handleTouchStartHeader}
-        className={`h-10 px-4 flex items-center justify-between border-b select-none cursor-grab active:cursor-grabbing touch-none ${surface.windowHeaderBg} ${surface.borderSubtle}`}
+        onDoubleClick={() => {
+          if (typeof window !== 'undefined' && window.innerWidth >= 640) {
+            toggleMaximize()
+          }
+        }}
+        className={`h-12 sm:h-10 px-3 sm:px-4 flex items-center justify-between border-b select-none cursor-grab active:cursor-grabbing touch-none shrink-0 ${surface.windowHeaderBg} ${surface.borderSubtle}`}
       >
-        <div className="flex items-center gap-2 min-w-0">
-          <span className={`text-xs font-semibold tracking-wide truncate ${surface.textPrimary}`}>
+        <div className="flex items-center gap-2 min-w-0 pr-2">
+          <span className={`text-xs sm:text-xs font-semibold tracking-wide truncate ${surface.textPrimary}`}>
             {title}
           </span>
         </div>
 
-        {/* Window Controls (Maximize & Close) */}
+        {/* Window Controls — larger touch targets on mobile */}
         <div
-          className="flex items-center gap-2 shrink-0"
+          className="flex items-center gap-2.5 sm:gap-2 shrink-0"
           onMouseDown={(e) => e.stopPropagation()}
           onTouchStart={(e) => e.stopPropagation()}
         >
@@ -290,7 +326,7 @@ export default function Window({
               e.stopPropagation()
               toggleMaximize()
             }}
-            className="w-5 h-5 rounded-full bg-emerald-500 hover:bg-emerald-400 flex items-center justify-center transition text-xs text-black font-bold opacity-80 hover:opacity-100 shadow-sm cursor-pointer"
+            className="w-8 h-8 sm:w-5 sm:h-5 rounded-full bg-emerald-500 hover:bg-emerald-400 flex items-center justify-center transition text-sm sm:text-xs text-black font-bold opacity-85 hover:opacity-100 shadow-sm cursor-pointer"
             title={isMaximized ? 'Restore' : 'Maximize'}
             aria-label={isMaximized ? `Restore ${title}` : `Maximize ${title}`}
           >
@@ -302,7 +338,7 @@ export default function Window({
               e.stopPropagation()
               dispatch(closeApp(id))
             }}
-            className="w-5 h-5 rounded-full bg-rose-500 hover:bg-rose-400 flex items-center justify-center transition text-xs text-black font-bold opacity-80 hover:opacity-100 shadow-sm cursor-pointer"
+            className="w-8 h-8 sm:w-5 sm:h-5 rounded-full bg-rose-500 hover:bg-rose-400 flex items-center justify-center transition text-sm sm:text-xs text-black font-bold opacity-85 hover:opacity-100 shadow-sm cursor-pointer"
             title="Close"
             aria-label={`Close ${title}`}
           >
@@ -312,7 +348,7 @@ export default function Window({
       </div>
 
       {/* Window Body */}
-      <div className={`flex-1 overflow-auto p-0 text-sm ${surface.textPrimary}`}>
+      <div className={`flex-1 min-h-0 overflow-auto p-0 text-sm ${surface.textPrimary}`}>
         {children}
       </div>
 
@@ -320,7 +356,7 @@ export default function Window({
       {!isMaximized && (
         <div
           onMouseDown={handleMouseDownResize}
-          className="absolute bottom-0 right-0 w-4 h-4 cursor-se-resize z-50 hidden sm:flex items-end justify-end p-1 opacity-40 hover:opacity-100"
+          className="absolute bottom-0 right-0 w-5 h-5 cursor-se-resize z-50 hidden sm:flex items-end justify-end p-1 opacity-40 hover:opacity-100"
           title="Resize"
           aria-hidden="true"
         >

@@ -164,8 +164,13 @@ export default function ClockWidget() {
     }
   }, [timeZone])
 
+  const formattedLocation = formatTimezoneLocation(timeZone)
   const locationLabel = time
-    ? `${formatTimezoneLocation(timeZone)}${tzAbbr ? ` · ${tzAbbr}` : ''}`
+    ? `${formattedLocation}${
+        tzAbbr && tzAbbr.toUpperCase() !== formattedLocation.toUpperCase()
+          ? ` · ${tzAbbr}`
+          : ''
+      }`
     : 'Detecting location...'
 
   return (
