@@ -1,8 +1,8 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { useAppSelector } from '@/lib/hooks'
-import { COLOR_PACKAGES, getSurfacePackage } from '@/lib/themes/colorPackages'
+import { COLOR_PACKAGES, getSurfacePackage, getRgbTriplet } from '@/lib/themes/colorPackages'
 import { IoMdSend } from 'react-icons/io'
 import { FaCheckCircle, FaExclamationTriangle } from 'react-icons/fa'
 
@@ -29,19 +29,22 @@ const QUICK_TOPICS = [
 
 export default function EmailApp() {
   const { accent, mode, hydrated } = useAppSelector((state) => state.theme)
-  const [isMounted, setIsMounted] = useState(false)
+  const formRef = useRef<HTMLFormElement | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
-    setIsMounted(true)
+    return () => {
+      abortRef.current?.abort()
+    }
   }, [])
 
-  const activeAccent = isMounted && hydrated ? accent : 'blue'
-  const activeMode = isMounted && hydrated ? mode : 'dark'
+  const activeAccent = hydrated ? accent : 'blue'
+  const activeMode = hydrated ? mode : 'dark'
   const isLight = activeMode === 'light'
 
   const theme = COLOR_PACKAGES[activeAccent]
   const surface = getSurfacePackage(activeMode)
-  const accentRgbClean = theme.rgb.replace(/[^\d,]/g, '')
+  const accentRgbClean = getRgbTriplet(theme.rgb)
 
   const [form, setForm] = useState<ContactFormState>(INITIAL_FORM)
   const [sending, setSending] = useState(false)
@@ -77,6 +80,10 @@ export default function EmailApp() {
       return
     }
 
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+
     setSending(true)
     setStatus(null)
 
@@ -84,6 +91,7 @@ export default function EmailApp() {
       const res = await fetch('/api/contact', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           name: form.name.trim(),
           email: form.email.trim(),
@@ -97,17 +105,24 @@ export default function EmailApp() {
         throw new Error(data.error || 'Could not dispatch message.')
       }
 
-      setStatus({
-        type: 'success',
-        text: 'Dispatched successfully — your note is in my inbox.',
-      })
-      setForm(INITIAL_FORM)
+      if (!controller.signal.aborted) {
+        setStatus({
+          type: 'success',
+          text: 'Dispatched successfully — your note is in my inbox.',
+        })
+        setForm(INITIAL_FORM)
+      }
     } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === 'AbortError') return
       const msg =
         err instanceof Error ? err.message : 'Something went wrong while sending.'
-      setStatus({ type: 'error', text: msg })
+      if (!controller.signal.aborted) {
+        setStatus({ type: 'error', text: msg })
+      }
     } finally {
-      setSending(false)
+      if (!controller.signal.aborted) {
+        setSending(false)
+      }
     }
   }
 
@@ -119,7 +134,11 @@ export default function EmailApp() {
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
       e.preventDefault()
-      submitMessage()
+      if (formRef.current?.requestSubmit) {
+        formRef.current.requestSubmit()
+      } else {
+        formRef.current?.reportValidity()
+      }
     }
   }
 
@@ -206,6 +225,7 @@ export default function EmailApp() {
 
         {/* Mail Fields */}
         <form
+          ref={formRef}
           onSubmit={handleSubmit}
           className="flex-1 flex flex-col gap-3 sm:gap-3.5"
         >
@@ -232,6 +252,7 @@ export default function EmailApp() {
                   name="name"
                   type="text"
                   required
+                  maxLength={100}
                   value={form.name}
                   onChange={handleChange}
                   placeholder="Your name"
@@ -251,6 +272,7 @@ export default function EmailApp() {
                   name="email"
                   type="email"
                   required
+                  maxLength={254}
                   value={form.email}
                   onChange={handleChange}
                   placeholder="you@domain.com"
@@ -271,6 +293,7 @@ export default function EmailApp() {
               <input
                 name="subject"
                 type="text"
+                maxLength={150}
                 value={form.subject}
                 onChange={handleChange}
                 placeholder="What is this regarding?"
@@ -286,6 +309,8 @@ export default function EmailApp() {
                 name="message"
                 rows={4}
                 required
+                maxLength={4000}
+                aria-label="Message body"
                 value={form.message}
                 onChange={handleChange}
                 onKeyDown={handleKeyDown}
@@ -298,6 +323,8 @@ export default function EmailApp() {
           {/* Status Banner */}
           {status && (
             <div
+              role="status"
+              aria-live="polite"
               className={`flex items-start sm:items-center gap-2.5 px-3 sm:px-3.5 py-2.5 rounded-xl text-xs border ${
                 status.type === 'success'
                   ? isLight

@@ -89,19 +89,19 @@ export default function ProfileApp() {
     })
   }, [])
 
+  const copyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
   useEffect(() => {
     const container = scrollContainerRef.current
     if (!container) return
 
-    let ticking = false
+    let rafId: number | null = null
     const onScrollOrResize = () => {
-      if (!ticking) {
-        window.requestAnimationFrame(() => {
-          updateStack()
-          ticking = false
-        })
-        ticking = true
-      }
+      if (rafId !== null) return
+      rafId = window.requestAnimationFrame(() => {
+        updateStack()
+        rafId = null
+      })
     }
 
     container.addEventListener('scroll', onScrollOrResize, { passive: true })
@@ -111,15 +111,21 @@ export default function ProfileApp() {
     return () => {
       container.removeEventListener('scroll', onScrollOrResize)
       window.removeEventListener('resize', onScrollOrResize)
+      if (rafId !== null) window.cancelAnimationFrame(rafId)
+      if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current)
     }
   }, [updateStack])
 
-  const handleCopyEmail = () => {
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText('hi@ankursingh.dev').catch(() => {})
+  const handleCopyEmail = async () => {
+    if (typeof navigator === 'undefined' || !navigator.clipboard) return
+    try {
+      await navigator.clipboard.writeText('hi@ankursingh.dev')
+      setCopied(true)
+      if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current)
+      copyTimeoutRef.current = setTimeout(() => setCopied(false), 2000)
+    } catch {
+      setCopied(false)
     }
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
   }
 
   const scrollToSelectedWork = () => {
@@ -375,7 +381,7 @@ export default function ProfileApp() {
 
                 <div className="bg-black/40 p-3 rounded-2xl font-mono text-[11px] leading-relaxed text-white/90 shadow-inner">
                   <div className="text-emerald-400 mb-1 font-bold">
-                    // Multi-Node WebRTC &amp; RTMP Mixer
+                    {'// Multi-Node WebRTC & RTMP Mixer'}
                   </div>
                   <div className="opacity-85">
                     ROUTE <span className="text-white">webrtc://node-cam</span>

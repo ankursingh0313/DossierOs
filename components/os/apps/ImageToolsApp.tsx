@@ -174,10 +174,25 @@ export default function ImageToolsApp() {
     }
   }, [croppedDims.width, croppedDims.height])
 
+  const loadGenRef = useRef(0)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
   const loadImageFromUrl = useCallback(
     (nextUrl: string, name: string, byteSize: number) => {
+      const gen = ++loadGenRef.current
       const probe = new Image()
       probe.onload = () => {
+        if (!mountedRef.current || gen !== loadGenRef.current) {
+          URL.revokeObjectURL(nextUrl)
+          return
+        }
         imgElementRef.current = probe
         setSourceUrl(nextUrl)
         setFileName(name)
@@ -186,6 +201,9 @@ export default function ImageToolsApp() {
         setCrop({ x: 0, y: 0, w: 1, h: 1 })
         setAspectRatio(null)
         setViewMode('crop')
+      }
+      probe.onerror = () => {
+        URL.revokeObjectURL(nextUrl)
       }
       probe.src = nextUrl
     },
@@ -223,9 +241,9 @@ export default function ImageToolsApp() {
     }
 
     canvas.toBlob((blob) => {
-      if (!blob) return
+      if (!blob || !mountedRef.current) return
       const nextUrl = URL.createObjectURL(blob)
-      loadImageFromUrl(nextUrl, fileName, originalBytes || blob.size)
+      loadImageFromUrl(nextUrl, fileName, blob.size)
     }, 'image/png')
   }
 
@@ -308,7 +326,11 @@ export default function ImageToolsApp() {
     const rect = box.getBoundingClientRect()
     if (rect.width <= 0 || rect.height <= 0) return
 
-    e.currentTarget.setPointerCapture(e.pointerId)
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      // Ignore pointer capture errors on synthetic/interrupted pointers
+    }
     dragStateRef.current = {
       handle,
       startX: e.clientX,
@@ -336,7 +358,6 @@ export default function ImageToolsApp() {
       return
     }
 
-    // Normalized aspect ratio: (w * natW) / (h * natH) = aspectRatio
     const normRatio =
       aspectRatio && naturalSize.width > 0 && naturalSize.height > 0
         ? aspectRatio * (naturalSize.height / naturalSize.width)
@@ -348,56 +369,66 @@ export default function ImageToolsApp() {
     let nextH = s.h
 
     if (drag.handle === 'se') {
-      nextW = clamp(s.w + dx, MIN_CROP_NORM, 1 - s.x)
-      nextH = normRatio
-        ? nextW / normRatio
-        : clamp(s.h + dy, MIN_CROP_NORM, 1 - s.y)
-      if (normRatio && s.y + nextH > 1) {
-        nextH = 1 - s.y
-        nextW = nextH * normRatio
+      const maxW = 1 - s.x
+      const maxH = 1 - s.y
+      nextW = clamp(s.w + dx, MIN_CROP_NORM, maxW)
+      if (normRatio) {
+        const minWForRatio = Math.max(MIN_CROP_NORM, MIN_CROP_NORM * normRatio)
+        const maxWForRatio = Math.min(maxW, maxH * normRatio)
+        nextW = clamp(s.w + dx, Math.min(minWForRatio, maxWForRatio), maxWForRatio)
+        nextH = nextW / normRatio
+      } else {
+        nextH = clamp(s.h + dy, MIN_CROP_NORM, maxH)
       }
     } else if (drag.handle === 'sw') {
       const right = s.x + s.w
-      nextW = clamp(s.w - dx, MIN_CROP_NORM, right)
-      nextH = normRatio
-        ? nextW / normRatio
-        : clamp(s.h + dy, MIN_CROP_NORM, 1 - s.y)
-      if (normRatio && s.y + nextH > 1) {
-        nextH = 1 - s.y
-        nextW = nextH * normRatio
+      const maxH = 1 - s.y
+      if (normRatio) {
+        const minWForRatio = Math.max(MIN_CROP_NORM, MIN_CROP_NORM * normRatio)
+        const maxWForRatio = Math.min(right, maxH * normRatio)
+        nextW = clamp(s.w - dx, Math.min(minWForRatio, maxWForRatio), maxWForRatio)
+        nextH = nextW / normRatio
+      } else {
+        nextW = clamp(s.w - dx, MIN_CROP_NORM, right)
+        nextH = clamp(s.h + dy, MIN_CROP_NORM, maxH)
       }
       nextX = right - nextW
     } else if (drag.handle === 'ne') {
       const bottom = s.y + s.h
-      nextW = clamp(s.w + dx, MIN_CROP_NORM, 1 - s.x)
-      nextH = normRatio
-        ? nextW / normRatio
-        : clamp(s.h - dy, MIN_CROP_NORM, bottom)
-      if (normRatio && bottom - nextH < 0) {
-        nextH = bottom
-        nextW = nextH * normRatio
+      const maxW = 1 - s.x
+      if (normRatio) {
+        const minWForRatio = Math.max(MIN_CROP_NORM, MIN_CROP_NORM * normRatio)
+        const maxWForRatio = Math.min(maxW, bottom * normRatio)
+        nextW = clamp(s.w + dx, Math.min(minWForRatio, maxWForRatio), maxWForRatio)
+        nextH = nextW / normRatio
+      } else {
+        nextW = clamp(s.w + dx, MIN_CROP_NORM, maxW)
+        nextH = clamp(s.h - dy, MIN_CROP_NORM, bottom)
       }
       nextY = bottom - nextH
     } else if (drag.handle === 'nw') {
       const right = s.x + s.w
       const bottom = s.y + s.h
-      nextW = clamp(s.w - dx, MIN_CROP_NORM, right)
-      nextH = normRatio
-        ? nextW / normRatio
-        : clamp(s.h - dy, MIN_CROP_NORM, bottom)
-      if (normRatio && bottom - nextH < 0) {
-        nextH = bottom
-        nextW = nextH * normRatio
+      if (normRatio) {
+        const minWForRatio = Math.max(MIN_CROP_NORM, MIN_CROP_NORM * normRatio)
+        const maxWForRatio = Math.min(right, bottom * normRatio)
+        nextW = clamp(s.w - dx, Math.min(minWForRatio, maxWForRatio), maxWForRatio)
+        nextH = nextW / normRatio
+      } else {
+        nextW = clamp(s.w - dx, MIN_CROP_NORM, right)
+        nextH = clamp(s.h - dy, MIN_CROP_NORM, bottom)
       }
       nextX = right - nextW
       nextY = bottom - nextH
     }
 
+    const finalW = clamp(nextW, MIN_CROP_NORM, 1)
+    const finalH = clamp(nextH, MIN_CROP_NORM, 1)
     setCrop({
-      x: clamp(nextX, 0, 1 - MIN_CROP_NORM),
-      y: clamp(nextY, 0, 1 - MIN_CROP_NORM),
-      w: clamp(nextW, MIN_CROP_NORM, 1),
-      h: clamp(nextH, MIN_CROP_NORM, 1),
+      x: clamp(nextX, 0, 1 - finalW),
+      y: clamp(nextY, 0, 1 - finalH),
+      w: finalW,
+      h: finalH,
     })
   }
 
@@ -419,23 +450,35 @@ export default function ImageToolsApp() {
   }
 
   const handleWidthChange = (rawVal: string) => {
-    const val = Math.max(1, Math.min(8000, Number(rawVal) || 1))
-    setTargetWidth(val)
-    if (lockAspect && croppedDims.width > 0) {
-      setTargetHeight(
-        Math.max(1, Math.round(val * (croppedDims.height / croppedDims.width)))
-      )
+    let nextW = Math.max(1, Math.min(8000, Number(rawVal) || 1))
+    if (lockAspect && croppedDims.width > 0 && croppedDims.height > 0) {
+      const ratio = croppedDims.height / croppedDims.width
+      let nextH = Math.round(nextW * ratio)
+      if (nextH > 8000) {
+        nextH = 8000
+        nextW = Math.max(1, Math.min(8000, Math.round(nextH / ratio)))
+      }
+      setTargetWidth(nextW)
+      setTargetHeight(Math.max(1, nextH))
+      return
     }
+    setTargetWidth(nextW)
   }
 
   const handleHeightChange = (rawVal: string) => {
-    const val = Math.max(1, Math.min(8000, Number(rawVal) || 1))
-    setTargetHeight(val)
-    if (lockAspect && croppedDims.height > 0) {
-      setTargetWidth(
-        Math.max(1, Math.round(val * (croppedDims.width / croppedDims.height)))
-      )
+    let nextH = Math.max(1, Math.min(8000, Number(rawVal) || 1))
+    if (lockAspect && croppedDims.height > 0 && croppedDims.width > 0) {
+      const ratio = croppedDims.width / croppedDims.height
+      let nextW = Math.round(nextH * ratio)
+      if (nextW > 8000) {
+        nextW = 8000
+        nextH = Math.max(1, Math.min(8000, Math.round(nextW / ratio)))
+      }
+      setTargetHeight(nextH)
+      setTargetWidth(Math.max(1, nextW))
+      return
     }
+    setTargetHeight(nextH)
   }
 
   const applyScalePreset = (pct: number) => {
@@ -561,8 +604,19 @@ export default function ImageToolsApp() {
               <button
                 type="button"
                 onClick={() => {
+                  loadGenRef.current += 1
+                  imgElementRef.current = null
                   setSourceUrl(null)
                   setOutputUrl(null)
+                  setOriginalBytes(0)
+                  setOutputBytes(0)
+                  setNaturalSize({ width: 0, height: 0 })
+                  setFileName('image')
+                  setCrop({ x: 0, y: 0, w: 1, h: 1 })
+                  setAspectRatio(null)
+                  setTargetWidth(0)
+                  setTargetHeight(0)
+                  setViewMode('crop')
                 }}
                 title="Clear Image"
                 className="p-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 cursor-pointer"
@@ -585,12 +639,12 @@ export default function ImageToolsApp() {
             <button
               type="button"
               onClick={handleDownload}
-              disabled={!outputUrl}
+              disabled={!outputUrl || processing}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-white cursor-pointer hover:brightness-110 disabled:opacity-45"
               style={{ backgroundColor: theme.rgb }}
             >
               <FaDownload className="w-3 h-3" />
-              <span>Export</span>
+              <span>{processing ? 'Updating...' : 'Export'}</span>
             </button>
           )}
         </div>
@@ -704,6 +758,7 @@ export default function ImageToolsApp() {
                   onPointerDown={(e) => handleCropPointerDown(e, 'move')}
                   onPointerMove={handleCropPointerMove}
                   onPointerUp={handleCropPointerUp}
+                  onPointerCancel={handleCropPointerUp}
                   style={{
                     left: `${crop.x * 100}%`,
                     top: `${crop.y * 100}%`,
@@ -737,6 +792,7 @@ export default function ImageToolsApp() {
                         onPointerDown={(e) => handleCropPointerDown(e, corner)}
                         onPointerMove={handleCropPointerMove}
                         onPointerUp={handleCropPointerUp}
+                        onPointerCancel={handleCropPointerUp}
                         style={{ backgroundColor: theme.rgb }}
                         className={`absolute w-3.5 h-3.5 rounded-full border-2 border-white shadow ${posClass}`}
                       />
@@ -750,7 +806,9 @@ export default function ImageToolsApp() {
                 <img
                   src={outputUrl}
                   alt="Compressed output preview"
-                  className="max-w-full max-h-[62vh] object-contain rounded-lg shadow-2xl"
+                  className={`max-w-full max-h-[62vh] object-contain rounded-lg shadow-2xl transition-opacity ${
+                    processing ? 'opacity-60' : 'opacity-100'
+                  }`}
                 />
               )
             )}

@@ -10,6 +10,9 @@ const INTERACTIVE_SELECTOR =
 const RESIZE_SELECTOR =
   '[data-cursor="resize"], .cursor-se-resize, .cursor-nesw-resize, .cursor-nwse-resize, .cursor-ew-resize, .cursor-ns-resize'
 
+const TEXT_INPUT_SELECTOR =
+  'input, textarea, select, [contenteditable="true"]'
+
 interface BracketRect {
   top: number
   left: number
@@ -20,8 +23,10 @@ interface BracketRect {
 export default function CustomCursor() {
   const { accent, hydrated } = useAppSelector((state) => state.theme)
   const [isMounted, setIsMounted] = useState(false)
+  const [isEnabled, setIsEnabled] = useState(false)
   const [isVisible, setIsVisible] = useState(false)
   const [isOverInteractive, setIsOverInteractive] = useState(false)
+  const [isOverText, setIsOverText] = useState(false)
   const [isGrabbing, setIsGrabbing] = useState(false)
   const [isResizeHover, setIsResizeHover] = useState(false)
   const [isResizing, setIsResizing] = useState(false)
@@ -29,7 +34,9 @@ export default function CustomCursor() {
 
   const cursorRef = useRef<HTMLDivElement>(null)
   const hoveredElRef = useRef<HTMLElement | null>(null)
+  const isVisibleRef = useRef(false)
   const isResizeHoverRef = useRef(false)
+  const isOverTextRef = useRef(false)
   const posRef = useRef({ x: -100, y: -100 })
   const rafRef = useRef<number | null>(null)
 
@@ -60,9 +67,14 @@ export default function CustomCursor() {
   useEffect(() => {
     setIsMounted(true)
 
-    if (window.matchMedia('(pointer: coarse)').matches) {
+    const isCoarse = window.matchMedia('(pointer: coarse)').matches
+    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (isCoarse || prefersReducedMotion) {
       return
     }
+
+    setIsEnabled(true)
+    document.documentElement.classList.add('custom-cursor-active')
 
     const updatePosition = () => {
       if (cursorRef.current) {
@@ -73,17 +85,29 @@ export default function CustomCursor() {
 
     const handleMouseMove = (e: MouseEvent) => {
       posRef.current = { x: e.clientX, y: e.clientY }
-      setIsVisible(true)
+
+      if (!isVisibleRef.current) {
+        isVisibleRef.current = true
+        setIsVisible(true)
+      }
 
       const target = e.target as HTMLElement | null
-      const resizeEl = target?.closest(RESIZE_SELECTOR) as HTMLElement | null
-      const overResize = Boolean(resizeEl)
-      isResizeHoverRef.current = overResize
-      setIsResizeHover(overResize)
+      const overText = Boolean(target?.closest(TEXT_INPUT_SELECTOR))
+      if (overText !== isOverTextRef.current) {
+        isOverTextRef.current = overText
+        setIsOverText(overText)
+      }
 
-      const matchedEl = overResize
-        ? null
-        : ((target?.closest(INTERACTIVE_SELECTOR) as HTMLElement | null) ?? null)
+      const overResize = !overText && Boolean(target?.closest(RESIZE_SELECTOR))
+      if (overResize !== isResizeHoverRef.current) {
+        isResizeHoverRef.current = overResize
+        setIsResizeHover(overResize)
+      }
+
+      const matchedEl =
+        overResize || overText
+          ? null
+          : ((target?.closest(INTERACTIVE_SELECTOR) as HTMLElement | null) ?? null)
 
       if (matchedEl !== hoveredElRef.current) {
         hoveredElRef.current = matchedEl
@@ -115,8 +139,10 @@ export default function CustomCursor() {
 
       const target = e.target as HTMLElement | null
       const overResize = Boolean(target?.closest(RESIZE_SELECTOR))
-      isResizeHoverRef.current = overResize
-      setIsResizeHover(overResize)
+      if (overResize !== isResizeHoverRef.current) {
+        isResizeHoverRef.current = overResize
+        setIsResizeHover(overResize)
+      }
       setIsResizing(overResize)
 
       if (!rafRef.current) {
@@ -130,18 +156,24 @@ export default function CustomCursor() {
     }
 
     const handleMouseLeave = () => {
+      isVisibleRef.current = false
+      isResizeHoverRef.current = false
+      isOverTextRef.current = false
+      hoveredElRef.current = null
       setIsVisible(false)
       setIsOverInteractive(false)
+      setIsOverText(false)
       setIsGrabbing(false)
       setIsResizeHover(false)
       setIsResizing(false)
-      hoveredElRef.current = null
-      isResizeHoverRef.current = false
       setTargetRect(null)
     }
 
     const handleMouseEnter = () => {
-      setIsVisible(true)
+      if (!isVisibleRef.current) {
+        isVisibleRef.current = true
+        setIsVisible(true)
+      }
     }
 
     const handleScrollOrResize = () => {
@@ -159,6 +191,7 @@ export default function CustomCursor() {
     document.addEventListener('mouseenter', handleMouseEnter)
 
     return () => {
+      document.documentElement.classList.remove('custom-cursor-active')
       window.removeEventListener('mousemove', handleMouseMove)
       window.removeEventListener('mousedown', handleMouseDown)
       window.removeEventListener('mouseup', handleMouseUp)
@@ -175,7 +208,7 @@ export default function CustomCursor() {
   const activeAccent = isMounted && hydrated ? accent : 'blue'
   const theme = COLOR_PACKAGES[activeAccent]
 
-  if (!isMounted || !isVisible) return null
+  if (!isMounted || !isEnabled || !isVisible || isOverText) return null
 
   const sizePx = isResizeHover ? 16 : isOverInteractive ? 6 : 12
   const cornerLen = targetRect
@@ -187,17 +220,6 @@ export default function CustomCursor() {
 
   return (
     <>
-      <style>{`
-        @media (pointer: fine) {
-          *,
-          *::before,
-          *::after {
-            cursor: none !important;
-          }
-        }
-      `}</style>
-
-      {/* Corner Focus Brackets Around Hovered Button / Link */}
       {targetRect && !isResizeHover && (
         <div
           aria-hidden="true"
@@ -209,7 +231,6 @@ export default function CustomCursor() {
             height: `${targetRect.height}px`,
           }}
         >
-          {/* Top-Left */}
           <span
             className="absolute top-0 left-0"
             style={{
@@ -220,7 +241,6 @@ export default function CustomCursor() {
               filter: `drop-shadow(0 0 4px ${theme.rgb})`,
             }}
           />
-          {/* Top-Right */}
           <span
             className="absolute top-0 right-0"
             style={{
@@ -231,7 +251,6 @@ export default function CustomCursor() {
               filter: `drop-shadow(0 0 4px ${theme.rgb})`,
             }}
           />
-          {/* Bottom-Left */}
           <span
             className="absolute bottom-0 left-0"
             style={{
@@ -242,7 +261,6 @@ export default function CustomCursor() {
               filter: `drop-shadow(0 0 4px ${theme.rgb})`,
             }}
           />
-          {/* Bottom-Right */}
           <span
             className="absolute bottom-0 right-0"
             style={{
@@ -256,7 +274,6 @@ export default function CustomCursor() {
         </div>
       )}
 
-      {/* Custom Cursor: Resize L-Bracket or Theme Square */}
       <div
         ref={cursorRef}
         aria-hidden="true"

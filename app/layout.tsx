@@ -8,7 +8,7 @@ import ThemeHydrator from "@/components/ThemeHydrator";
 
 export const metadata: Metadata = {
   title: 'DossierOS',
-  description: 'Portfolio OS called DossierOS, built with Next.js 14, TailwindCSS, and TypeScript.',
+  description: 'Portfolio OS called DossierOS, built with Next.js 16, TailwindCSS, and TypeScript.',
   icons: {
     icon: [
       { url: '/DOS-4.svg', type: 'image/svg+xml' },

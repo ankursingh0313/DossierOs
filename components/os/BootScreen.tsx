@@ -1,8 +1,11 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { useAppSelector } from '@/lib/hooks'
 import { COLOR_PACKAGES } from '@/lib/themes/colorPackages'
+import { useIsMounted } from '@/lib/hooks/useIsMounted'
+
+const BOOT_SESSION_KEY = 'dossieros_boot_shown_v1'
 
 const BOOT_STEPS = [
   'Initializing DossierOS kernel...',
@@ -13,7 +16,7 @@ const BOOT_STEPS = [
 
 export default function BootScreen() {
   const { accent, hydrated } = useAppSelector((state) => state.theme)
-  const [isMounted, setIsMounted] = useState(false)
+  const isMounted = useIsMounted()
 
   const activeAccent = isMounted && hydrated ? accent : 'blue'
   const theme = COLOR_PACKAGES[activeAccent]
@@ -21,16 +24,44 @@ export default function BootScreen() {
   const [progress, setProgress] = useState(0)
   const [stepIndex, setStepIndex] = useState(0)
   const [fadingOut, setFadingOut] = useState(false)
-  const [done, setDone] = useState(false)
+  const [done, setDone] = useState(() => {
+    if (typeof window === 'undefined') return false
+    try {
+      return sessionStorage.getItem(BOOT_SESSION_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
+  const fadeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  const finishBoot = useCallback(() => {
+    if (intervalRef.current) {
+      clearInterval(intervalRef.current)
+      intervalRef.current = null
+    }
+    setFadingOut(true)
+    if (fadeTimeoutRef.current) clearTimeout(fadeTimeoutRef.current)
+    fadeTimeoutRef.current = setTimeout(() => {
+      setDone(true)
+      fadeTimeoutRef.current = null
+    }, 350)
+  }, [])
 
   useEffect(() => {
-    setIsMounted(true)
+    if (done) return
 
-    const duration = 1600
+    try {
+      sessionStorage.setItem(BOOT_SESSION_KEY, '1')
+    } catch {
+      // Ignore storage access errors
+    }
+
+    const duration = 1200
     const intervalMs = 30
     const startTime = Date.now()
 
-    const timer = setInterval(() => {
+    intervalRef.current = setInterval(() => {
       const elapsed = Date.now() - startTime
       const pct = Math.min(100, Math.round((elapsed / duration) * 100))
       setProgress(pct)
@@ -42,31 +73,39 @@ export default function BootScreen() {
       setStepIndex(nextStep)
 
       if (pct >= 100) {
-        clearInterval(timer)
-        setFadingOut(true)
-        setTimeout(() => setDone(true), 450)
+        finishBoot()
       }
     }, intervalMs)
 
-    return () => clearInterval(timer)
-  }, [])
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
+        finishBoot()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
 
-  if (done) return null
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      if (intervalRef.current) clearInterval(intervalRef.current)
+      if (fadeTimeoutRef.current) clearTimeout(fadeTimeoutRef.current)
+    }
+  }, [finishBoot])
+
+  if (!isMounted || done) return null
 
   return (
     <div
-      className={`fixed inset-0 z-[99999] bg-[#07090f] flex flex-col items-center justify-center select-none transition-opacity duration-500 ${
+      onClick={finishBoot}
+      className={`fixed inset-0 z-[99999] bg-[#07090f] flex flex-col items-center justify-center select-none transition-opacity duration-300 cursor-pointer ${
         fadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >
-      {/* Subtle ambient glow using active accent */}
       <div
         className="w-72 h-72 rounded-full blur-[110px] opacity-25 pointer-events-none absolute transition-colors duration-300"
         style={{ backgroundColor: theme.rgb }}
       />
 
       <div className="relative flex flex-col items-center gap-6 w-64 sm:w-72">
-        {/* OS Logo / Emblem */}
         <div className="flex flex-col items-center gap-3">
           <div
             className="w-16 h-16 rounded-2xl border border-white/15 bg-white/[0.04] backdrop-blur-xl flex items-center justify-center shadow-2xl transition-shadow duration-300"
@@ -89,7 +128,6 @@ export default function BootScreen() {
           </div>
         </div>
 
-        {/* Progress Bar */}
         <div className="w-full flex flex-col gap-2">
           <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
             <div
@@ -107,6 +145,10 @@ export default function BootScreen() {
             <span className="shrink-0 ml-2">{progress}%</span>
           </div>
         </div>
+
+        <span className="text-[10px] text-white/30 tracking-wider uppercase">
+          Click or press Esc to skip
+        </span>
       </div>
     </div>
   )

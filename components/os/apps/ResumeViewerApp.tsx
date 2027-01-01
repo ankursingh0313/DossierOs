@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { useAppSelector } from '@/lib/hooks'
-import { COLOR_PACKAGES, getSurfacePackage } from '@/lib/themes/colorPackages'
+import { COLOR_PACKAGES, getSurfacePackage, getRgbTriplet } from '@/lib/themes/colorPackages'
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
 import {
   FaFilePdf,
@@ -60,12 +60,13 @@ export default function ResumeViewerApp() {
     return () => observer.disconnect()
   }, [isMounted])
 
-  // Check if optional DOCX file exists
+  // Check if optional DOCX file exists (and isn't an SPA HTML fallback)
   useEffect(() => {
     let cancelled = false
     fetch(RESUME_DOCX_URL, { method: 'HEAD' })
       .then((res) => {
-        if (!cancelled) setDocxAvailable(res.ok)
+        const ct = res.headers.get('content-type') || ''
+        if (!cancelled) setDocxAvailable(res.ok && !ct.includes('text/html'))
       })
       .catch(() => {
         if (!cancelled) setDocxAvailable(false)
@@ -75,11 +76,20 @@ export default function ResumeViewerApp() {
     }
   }, [])
 
+  const revokeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (revokeTimerRef.current) clearTimeout(revokeTimerRef.current)
+    }
+  }, [])
 
   // Load PDF document via pdfjs-dist (client-side only)
   useEffect(() => {
     if (!isMounted) return
     let cancelled = false
+    let loadingTask: { destroy: () => Promise<void>; promise: Promise<PDFDocumentProxy> } | null =
+      null
 
     async function loadPdf() {
       setRendering(true)
@@ -107,12 +117,13 @@ export default function ResumeViewerApp() {
           throw new Error(`Resume PDF at ${RESUME_PDF_URL} is empty (0 bytes).`)
         }
 
-        const loadingTask = pdfjs.getDocument({
+        loadingTask = pdfjs.getDocument({
           data: new Uint8Array(buffer),
         })
         const doc = await loadingTask.promise
         if (cancelled) {
-          await doc.cleanup()
+          await doc.cleanup().catch(() => {})
+          await loadingTask.destroy().catch(() => {})
           return
         }
 
@@ -137,10 +148,14 @@ export default function ResumeViewerApp() {
       cancelled = true
       if (renderTaskRef.current) {
         renderTaskRef.current.cancel()
+        renderTaskRef.current = null
       }
       if (pdfDocRef.current) {
         pdfDocRef.current.cleanup().catch(() => {})
         pdfDocRef.current = null
+      }
+      if (loadingTask) {
+        loadingTask.destroy().catch(() => {})
       }
     }
   }, [isMounted, loadVersion])
@@ -162,11 +177,16 @@ export default function ResumeViewerApp() {
         renderTaskRef.current = null
       }
 
+      let page: Awaited<ReturnType<PDFDocumentProxy['getPage']>> | null = null
       try {
-        const page = await doc.getPage(pageNum)
+        page = await doc.getPage(pageNum)
         if (cancelled) return
 
         const baseViewport = page.getViewport({ scale: 1 })
+        if (!baseViewport.width || baseViewport.width <= 0) {
+          if (!cancelled) setRendering(false)
+          return
+        }
         const fitScale = Math.min(containerWidth, 820) / baseViewport.width
         const finalScale = fitScale * (zoom / 100)
         const viewport = page.getViewport({ scale: finalScale })
@@ -174,7 +194,10 @@ export default function ResumeViewerApp() {
         const dpr =
           typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
         const ctx = canvas.getContext('2d')
-        if (!ctx) return
+        if (!ctx) {
+          if (!cancelled) setRendering(false)
+          return
+        }
 
         canvas.width = Math.floor(viewport.width * dpr)
         canvas.height = Math.floor(viewport.height * dpr)
@@ -202,6 +225,9 @@ export default function ResumeViewerApp() {
           setViewerError('Failed to render PDF page.')
           setRendering(false)
         }
+      } finally {
+        renderTaskRef.current = null
+        page?.cleanup()
       }
     }
 
@@ -211,6 +237,7 @@ export default function ResumeViewerApp() {
       cancelled = true
       if (renderTaskRef.current) {
         renderTaskRef.current.cancel()
+        renderTaskRef.current = null
       }
     }
   }, [pageNum, numPages, zoom, containerWidth])
@@ -221,7 +248,7 @@ export default function ResumeViewerApp() {
 
   const theme = COLOR_PACKAGES[activeAccent]
   const surface = getSurfacePackage(activeMode)
-  const accentRgbClean = theme.rgb.replace(/[^\d,]/g, '')
+  const accentRgbClean = getRgbTriplet(theme.rgb)
 
   const handleDownload = useCallback(async (format: 'pdf' | 'docx') => {
     const url = format === 'pdf' ? RESUME_PDF_URL : RESUME_DOCX_URL
@@ -233,7 +260,8 @@ export default function ResumeViewerApp() {
     setDownloadingFormat(format)
     try {
       const res = await fetch(url)
-      if (!res.ok) throw new Error('File not found')
+      const ct = res.headers.get('content-type') || ''
+      if (!res.ok || ct.includes('text/html')) throw new Error('File not found')
       const blob = await res.blob()
       const blobUrl = URL.createObjectURL(blob)
 
@@ -244,7 +272,11 @@ export default function ResumeViewerApp() {
       link.click()
       document.body.removeChild(link)
 
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 1500)
+      if (revokeTimerRef.current) clearTimeout(revokeTimerRef.current)
+      revokeTimerRef.current = setTimeout(() => {
+        URL.revokeObjectURL(blobUrl)
+        revokeTimerRef.current = null
+      }, 1500)
     } catch {
       window.open(url, '_blank', 'noopener,noreferrer')
     } finally {
@@ -409,16 +441,25 @@ export default function ResumeViewerApp() {
             <p className={`text-xs leading-relaxed ${surface.textMuted}`}>
               {viewerError}
             </p>
-            <a
-              href={RESUME_PDF_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-1 px-4 py-2 rounded-xl text-xs font-semibold text-white inline-flex items-center gap-1.5"
-              style={{ backgroundColor: theme.rgb }}
-            >
-              <span>Open PDF Directly</span>
-              <FaExternalLinkAlt className="w-3 h-3" />
-            </a>
+            <div className="mt-1 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setLoadVersion((v) => v + 1)}
+                className={`px-4 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${toolbarBtnClass}`}
+              >
+                Retry
+              </button>
+              <a
+                href={RESUME_PDF_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-white inline-flex items-center gap-1.5"
+                style={{ backgroundColor: theme.rgb }}
+              >
+                <span>Open PDF Directly</span>
+                <FaExternalLinkAlt className="w-3 h-3" />
+              </a>
+            </div>
           </div>
         ) : (
           <div className="relative flex items-center justify-center my-auto">

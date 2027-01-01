@@ -1,48 +1,61 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useAppDispatch, useAppSelector } from '@/lib/hooks'
-import { hydrateTheme, loadThemeState } from '@/lib/features/themeSlice'
-import { hydrateWidgets } from '@/lib/features/widgetsSlice'
+import {
+  hydrateTheme,
+  loadThemeState,
+  THEME_STORAGE_KEY,
+} from '@/lib/features/themeSlice'
+import {
+  hydrateWidgets,
+  loadWidgetsState,
+  WIDGETS_STORAGE_KEY,
+} from '@/lib/features/widgetsSlice'
 import { COLOR_PACKAGES, getSurfacePackage } from '@/lib/themes/colorPackages'
 
 export default function ThemeHydrator() {
   const dispatch = useAppDispatch()
-  const { accent, mode, hydrated } = useAppSelector((state) => state.theme)
+  const { accent, mode, wallpaper, hydrated } = useAppSelector((state) => state.theme)
+  const widgetsState = useAppSelector((state) => state.widgets)
+  const widgetsHydratedRef = useRef(false)
 
   // 1. Hydrate theme & widgets once on mount
   useEffect(() => {
     const savedTheme = loadThemeState()
-    if (savedTheme) {
-      dispatch(hydrateTheme(savedTheme))
-    } else {
-      dispatch(hydrateTheme({ hydrated: true }))
-    }
+    dispatch(hydrateTheme(savedTheme ?? {}))
 
-    const savedWidgets = localStorage.getItem('os_widgets_state')
+    const savedWidgets = loadWidgetsState()
     if (savedWidgets) {
-      try {
-        const parsed = JSON.parse(savedWidgets)
-        dispatch(hydrateWidgets(parsed))
-      } catch (e) {
-        console.error('Failed to parse saved widgets', e)
-      }
-    } else if (typeof window !== 'undefined') {
-      const defaultX = Math.max(20, window.innerWidth - 320)
-      dispatch(
-        hydrateWidgets({
-          widgets: {
-            clock: { id: 'clock', x: defaultX, y: 40, isOpen: true, zIndex: 1 },
-            music: { id: 'music', x: defaultX, y: 190, isOpen: true, zIndex: 2 },
-            git: { id: 'git', x: defaultX, y: 380, isOpen: true, zIndex: 3 },
-          },
-          highestZIndex: 3,
-        })
-      )
+      dispatch(hydrateWidgets(savedWidgets))
     }
+    widgetsHydratedRef.current = true
   }, [dispatch])
 
-  // 2. Apply global light/dark surface & accent variables to <html>
+  // 2. Persist theme changes safely outside Redux reducers
+  useEffect(() => {
+    if (!hydrated) return
+    try {
+      localStorage.setItem(
+        THEME_STORAGE_KEY,
+        JSON.stringify({ accent, mode, wallpaper })
+      )
+    } catch {
+      // Ignore quota/storage access errors in restricted browsing modes
+    }
+  }, [accent, mode, wallpaper, hydrated])
+
+  // 3. Persist widget layout changes safely outside Redux reducers
+  useEffect(() => {
+    if (!widgetsHydratedRef.current) return
+    try {
+      localStorage.setItem(WIDGETS_STORAGE_KEY, JSON.stringify(widgetsState))
+    } catch {
+      // Ignore quota/storage access errors in restricted browsing modes
+    }
+  }, [widgetsState])
+
+  // 4. Apply global light/dark surface & accent variables to <html>
   useEffect(() => {
     if (typeof document === 'undefined') return
 

@@ -6,8 +6,10 @@ import { useAppDispatch, useAppSelector } from '@/lib/hooks'
 import { setAccent, toggleMode, setWallpaper, WallpaperType } from '@/lib/features/themeSlice'
 import {
   clearCustomWallpaper,
+  isSafeWallpaperDataUrl,
   isSupportedWallpaperFile,
   loadAllCustomWallpapers,
+  MAX_WALLPAPER_BYTES,
   readFileAsDataUrl,
   saveCustomWallpaper,
   type CustomWallpaperSlot,
@@ -51,10 +53,15 @@ export default function AppearanceApp() {
   const [uploadError, setUploadError] = useState<string | null>(null)
 
   useEffect(() => {
+    let cancelled = false
     loadAllCustomWallpapers().then(({ defaultUrl, lightUrl }) => {
+      if (cancelled) return
       setDefaultImageUrl(defaultUrl)
       setLightImageUrl(lightUrl)
     })
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   const notifyWallpaperChange = () => {
@@ -79,10 +86,19 @@ export default function AppearanceApp() {
       return
     }
 
+    if (file.size > MAX_WALLPAPER_BYTES) {
+      setUploadError('Image exceeds the 5 MB limit. Please choose a smaller file.')
+      return
+    }
+
     setUploadError(null)
 
     try {
       const dataUrl = await readFileAsDataUrl(file)
+      if (!isSafeWallpaperDataUrl(dataUrl)) {
+        setUploadError('Selected file is not a valid supported image.')
+        return
+      }
       await saveCustomWallpaper(slot, dataUrl)
 
       if (slot === 'default') {
@@ -91,7 +107,7 @@ export default function AppearanceApp() {
         setLightImageUrl(dataUrl)
       }
 
-      dispatch(setWallpaper('custom' as WallpaperType))
+      dispatch(setWallpaper('custom'))
       notifyWallpaperChange()
     } catch {
       setUploadError('Could not load the selected image file.')
@@ -101,23 +117,31 @@ export default function AppearanceApp() {
   const handleRemoveDefaultImage = async (e: React.MouseEvent) => {
     e.stopPropagation()
     setUploadError(null)
-    await clearCustomWallpaper('default')
-    await clearCustomWallpaper('light')
-    setDefaultImageUrl(null)
-    setLightImageUrl(null)
+    try {
+      await clearCustomWallpaper('default')
+      await clearCustomWallpaper('light')
+      setDefaultImageUrl(null)
+      setLightImageUrl(null)
 
-    if ((wallpaper as string) === 'custom') {
-      dispatch(setWallpaper('squares'))
+      if (wallpaper === 'custom') {
+        dispatch(setWallpaper('squares'))
+      }
+      notifyWallpaperChange()
+    } catch {
+      setUploadError('Could not remove the custom wallpaper.')
     }
-    notifyWallpaperChange()
   }
 
   const handleRemoveLightImage = async (e: React.MouseEvent) => {
     e.stopPropagation()
     setUploadError(null)
-    await clearCustomWallpaper('light')
-    setLightImageUrl(null)
-    notifyWallpaperChange()
+    try {
+      await clearCustomWallpaper('light')
+      setLightImageUrl(null)
+      notifyWallpaperChange()
+    } catch {
+      setUploadError('Could not clear the light mode wallpaper.')
+    }
   }
 
   const activeAccent: AccentColor = hydrated ? accent : 'blue'
@@ -127,7 +151,7 @@ export default function AppearanceApp() {
 
   const accentKeys = Object.keys(COLOR_PACKAGES) as AccentColor[]
   const isLight = activeMode === 'light'
-  const isCustomSelected = (activeWallpaper as string) === 'custom'
+  const isCustomSelected = activeWallpaper === 'custom'
 
   const renderWallpaperPreview = (id: WallpaperType) => {
     const previewContainerStyle = {
@@ -231,6 +255,8 @@ export default function AppearanceApp() {
                 }`}
                 style={{ backgroundColor: pkg.rgb }}
                 title={pkg.name}
+                aria-label={`${pkg.name} accent color`}
+                aria-pressed={isSelected}
               >
                 {isSelected && <span className="w-2 h-2 rounded-full bg-white" />}
               </button>

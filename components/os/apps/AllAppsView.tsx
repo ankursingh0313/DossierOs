@@ -2,149 +2,22 @@
 
 import React, { useState, useMemo, useEffect, useCallback } from "react";
 import { useAppDispatch, useAppSelector } from "@/lib/hooks";
-import {
-    setAllAppsOpen,
-    type AppIconKey,
-    type OSAppItem,
-} from "@/lib/features/appsSlice";
+import { setAllAppsOpen, type OSAppItem } from "@/lib/features/appsSlice";
 import { openApp, closeApp } from "@/lib/features/dockSlice";
-import { COLOR_PACKAGES } from "@/lib/themes/colorPackages";
-import {
-    FaGithub,
-    FaEnvelope,
-    FaUserAstronaut,
-    FaShareAlt,
-    FaPalette,
-    FaThLarge,
-    FaSearch,
-    FaTimes,
-} from "react-icons/fa";
+import { COLOR_PACKAGES, getSurfacePackage, toRgba } from "@/lib/themes/colorPackages";
+import { FaSearch, FaTimes } from "react-icons/fa";
 import Image from "next/image";
-
-function renderAppIcon(iconKey: AppIconKey) {
-    switch (iconKey) {
-        case "github":
-            return (
-                <Image
-                    className="select-none object-contain w-10 h-10 sm:w-12 sm:h-12"
-                    src="/icons/socials/gitIcon-1.png"
-                    alt="Github"
-                    width={48}
-                    height={48}
-                    priority
-                />
-            );
-        case "email":
-            return (
-                <Image
-                    className="select-none object-contain w-10 h-10 sm:w-12 sm:h-12"
-                    src="/icons/email/emailIcon-2.png"
-                    alt="Email"
-                    width={48}
-                    height={48}
-                    priority
-                />
-            );
-        case "profile":
-            return (
-                <Image
-                    className="select-none object-contain w-10 h-10 sm:w-12 sm:h-12"
-                    src="/icons/profile/Profile.png"
-                    alt="Profile"
-                    width={48}
-                    height={48}
-                    priority
-                />
-            );
-        case "available":
-            return (
-                <Image
-                    className="select-none object-contain w-10 h-10 sm:w-12 sm:h-12"
-                    src="/icons/available/Available.png"
-                    alt="Available"
-                    width={48}
-                    height={48}
-                    priority
-                />
-            );
-        case "appearance":
-            return (
-                <Image
-                    className="select-none object-contain w-10 h-10 sm:w-12 sm:h-12"
-                    src="/icons/themesIcon.png"
-                    alt="Appearance"
-                    width={48}
-                    height={48}
-                    priority
-                />
-            );
-        case "widgets":
-            return (
-                <Image
-                    className="select-none object-contain w-10 h-10 sm:w-12 sm:h-12"
-                    src="/icons/widgetsIcon.png"
-                    alt="Widgets"
-                    width={48}
-                    height={48}
-                    priority
-                />
-            );
-        case "terminal":
-            return (
-                <Image
-                    className="select-none object-contain w-10 h-10 sm:w-12 sm:h-12"
-                    src="/icons/terminalIcon.png"
-                    alt="Terminal"
-                    width={48}
-                    height={48}
-                    priority
-                />
-            );
-        case "calculator":
-            return (
-                <Image
-                    className="select-none object-contain w-10 h-10 sm:w-12 sm:h-12"
-                    src="/icons/calculator-4.png"
-                    alt="Calculator"
-                    width={48}
-                    height={48}
-                    priority
-                />
-            );
-        case "drives":
-            return (
-                <Image 
-                    className="select-none object-contain w-10 h-10 sm:w-12 sm:h-12"
-                    src="/icons/disk.png"
-                    alt="drives"
-                    width={48}
-                    height={48}
-                    priority
-                />
-            );
-        case "imagePlus":
-            return (
-                <Image 
-                    className="select-none object-contain w-10 h-10 sm:w-12 sm:h-12"
-                    src="/icons/image-plus.png"
-                    alt="drives"
-                    width={48}
-                    height={48}
-                    priority
-                />
-            );
-        case "apps":
-        default:
-            return <FaThLarge className="w-6 h-6" />;
-    }
-}
 
 export default function AllAppsView() {
     const dispatch = useAppDispatch();
     const { items, isAllAppsOpen } = useAppSelector((state) => state.apps);
     const { openApps } = useAppSelector((state) => state.dock);
-    const { accent, hydrated } = useAppSelector((state) => state.theme);
+    const { accent, mode, hydrated } = useAppSelector((state) => state.theme);
+
+    const activeMode = hydrated ? mode : "dark";
+    const isLight = activeMode === "light";
     const theme = COLOR_PACKAGES[hydrated ? accent : "blue"];
+    const surface = getSurfacePackage(activeMode);
 
     const isVisible = isAllAppsOpen || openApps.includes("apps");
     const [query, setQuery] = useState("");
@@ -166,14 +39,16 @@ export default function AllAppsView() {
     }, [isVisible, handleClose]);
 
     const installedApps = useMemo(() => {
-        const list = Object.values(items).filter((app) => app.installed);
+        const list = Object.values(items).filter(
+            (app) => app.installed && app.showInLauncher !== false
+        );
         const trimmed = query.trim().toLowerCase();
         if (!trimmed) return list;
         return list.filter(
             (app) =>
                 app.title.toLowerCase().includes(trimmed) ||
                 app.description.toLowerCase().includes(trimmed) ||
-                app.category.toLowerCase().includes(trimmed),
+                app.category.toLowerCase().includes(trimmed)
         );
     }, [items, query]);
 
@@ -186,8 +61,13 @@ export default function AllAppsView() {
 
     return (
         <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="All Applications"
             onClick={handleClose}
-            className="fixed inset-0 z-[950] bg-slate-950/55 backdrop-blur-2xl flex flex-col p-6 sm:p-10 select-none"
+            className={`fixed inset-0 z-[950] backdrop-blur-2xl flex flex-col p-6 sm:p-10 select-none ${
+                isLight ? "bg-slate-100/75" : "bg-slate-950/60"
+            }`}
         >
             <div
                 onClick={(e) => e.stopPropagation()}
@@ -196,10 +76,10 @@ export default function AllAppsView() {
                 {/* Top Bar: Title + Search + Close */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div>
-                        <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-white">
+                        <h2 className={`text-xl sm:text-2xl font-semibold tracking-tight ${surface.textPrimary}`}>
                             All Apps
                         </h2>
-                        <p className="text-xs text-white/60">
+                        <p className={`text-xs ${surface.textMuted}`}>
                             {installedApps.length} installed{" "}
                             {installedApps.length === 1 ? "app" : "apps"}
                         </p>
@@ -207,13 +87,15 @@ export default function AllAppsView() {
 
                     <div className="flex items-center gap-3">
                         <div className="relative flex-1 sm:w-64">
-                            <FaSearch className="w-3.5 h-3.5 text-white/45 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <FaSearch className={`w-3.5 h-3.5 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none ${surface.textMuted}`} />
                             <input
                                 type="text"
+                                aria-label="Search applications"
+                                autoFocus
                                 value={query}
                                 onChange={(e) => setQuery(e.target.value)}
                                 placeholder="Search apps..."
-                                className="w-full pl-9 pr-3 py-2 rounded-xl bg-white/10 focus:bg-white/15 text-xs sm:text-sm text-white placeholder:text-white/45 outline-none transition"
+                                className={`w-full pl-9 pr-3 py-2 rounded-xl text-xs sm:text-sm outline-none transition border ${surface.inputBg} ${surface.borderSubtle} ${surface.textPrimary}`}
                             />
                         </div>
 
@@ -221,7 +103,8 @@ export default function AllAppsView() {
                             type="button"
                             onClick={handleClose}
                             title="Close (Esc)"
-                            className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/80 hover:text-white transition cursor-pointer shrink-0"
+                            aria-label="Close All Apps"
+                            className={`w-9 h-9 rounded-xl border flex items-center justify-center transition cursor-pointer shrink-0 ${surface.subtleBg} ${surface.borderSubtle} ${surface.textPrimary} ${surface.cardHoverBg}`}
                         >
                             <FaTimes className="w-4 h-4" />
                         </button>
@@ -231,7 +114,7 @@ export default function AllAppsView() {
                 {/* Installed Apps Grid */}
                 <div className="flex-1 overflow-y-auto pr-1">
                     {installedApps.length === 0 ? (
-                        <div className="h-64 flex flex-col items-center justify-center text-white/55 text-sm gap-2">
+                        <div className={`h-64 flex flex-col items-center justify-center text-sm gap-2 ${surface.textMuted}`}>
                             <span>
                                 No installed apps match &ldquo;{query}&rdquo;
                             </span>
@@ -243,27 +126,43 @@ export default function AllAppsView() {
                                     key={app.id}
                                     type="button"
                                     onClick={() => handleLaunchApp(app)}
-                                    className="group p-4 rounded-2xl bg-white/[0.06] hover:bg-white/[0.13] transition flex flex-col items-start text-left gap-3 cursor-pointer"
+                                    className={`group p-4 rounded-2xl border transition flex flex-col items-start text-left gap-3 cursor-pointer ${
+                                        isLight
+                                            ? "bg-white/80 hover:bg-white border-slate-200/80 shadow-sm"
+                                            : "bg-white/[0.06] hover:bg-white/[0.13] border-white/[0.08]"
+                                    }`}
                                 >
                                     <div
                                         className="w-12 h-12 rounded-2xl flex items-center justify-center text-white shadow-lg transition-transform duration-150 group-hover:scale-105"
                                         style={{
-                                            background: `linear-gradient(135deg, rgba(${theme.rgb}, 0.55), rgba(15, 23, 42, 0.85))`,
+                                            background: `linear-gradient(135deg, ${toRgba(theme.rgb, 0.55)}, rgba(15, 23, 42, 0.85))`,
                                         }}
                                     >
-                                        {renderAppIcon(app.iconKey)}
+                                        <Image
+                                            className="select-none object-contain w-9 h-9 sm:w-10 sm:h-10"
+                                            src={app.icon}
+                                            alt={app.title}
+                                            width={40}
+                                            height={40}
+                                        />
                                     </div>
 
                                     <div className="flex flex-col gap-1 min-w-0 w-full">
                                         <div className="flex items-center justify-between gap-2">
-                                            <span className="text-sm font-semibold text-white truncate">
+                                            <span className={`text-sm font-semibold truncate ${surface.textPrimary}`}>
                                                 {app.title}
                                             </span>
-                                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/10 text-white/65 shrink-0">
+                                            <span
+                                                className={`text-[10px] px-2 py-0.5 rounded-full shrink-0 ${
+                                                    isLight
+                                                        ? "bg-slate-200/80 text-slate-600"
+                                                        : "bg-white/10 text-white/65"
+                                                }`}
+                                            >
                                                 {app.category}
                                             </span>
                                         </div>
-                                        <p className="text-xs text-white/60 line-clamp-2 leading-relaxed">
+                                        <p className={`text-xs line-clamp-2 leading-relaxed ${surface.textMuted}`}>
                                             {app.description}
                                         </p>
                                     </div>

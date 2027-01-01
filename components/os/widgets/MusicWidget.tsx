@@ -191,29 +191,26 @@ export default function MusicWidget() {
             ? tracks[currentIndex]
             : null;
 
+    const loadedTrackIdRef = useRef<string | null>(null);
+
     useEffect(() => {
         const audio = audioRef.current;
         if (!audio) return;
 
         if (!currentTrack) {
+            loadedTrackIdRef.current = null;
             audio.removeAttribute("src");
             audio.load();
             return;
         }
 
-        audio.src = currentTrack.url;
-        audio.load();
-        setCurrentTime(0);
-        setDuration(0);
-
-        if (isPlaying) {
-            audio.play().catch(() => setIsPlaying(false));
+        if (loadedTrackIdRef.current !== currentTrack.id) {
+            loadedTrackIdRef.current = currentTrack.id;
+            audio.src = currentTrack.url;
+            audio.load();
+            setCurrentTime(0);
+            setDuration(0);
         }
-    }, [currentTrack]);
-
-    useEffect(() => {
-        const audio = audioRef.current;
-        if (!audio || !currentTrack) return;
 
         if (isPlaying) {
             audio.play().catch(() => setIsPlaying(false));

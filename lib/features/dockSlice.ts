@@ -1,4 +1,5 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit'
+import { DEFAULT_DOCK_APP_IDS } from '@/lib/apps/appRegistry'
 
 export interface DockState {
   dockApps: string[]
@@ -10,7 +11,7 @@ export interface DockState {
 }
 
 const initialState: DockState = {
-  dockApps: ['browser', 'explorer', 'settings', 'code', 'notes'],
+  dockApps: [...DEFAULT_DOCK_APP_IDS],
   openApps: [],
   minimizedApps: [],
   maximizedApps: [],
@@ -67,18 +68,25 @@ export const dockSlice = createSlice({
     },
     minimizeApp: (state, action: PayloadAction<string>) => {
       const appId = action.payload
+      if (!state.openApps.includes(appId)) return
       if (!state.minimizedApps.includes(appId)) {
         state.minimizedApps.push(appId)
       }
       if (state.focusedApp === appId) {
         state.focusedApp =
           state.windowOrder
-            .filter((id) => !state.minimizedApps.includes(id) && id !== appId)
+            .filter(
+              (id) =>
+                state.openApps.includes(id) &&
+                !state.minimizedApps.includes(id) &&
+                id !== appId
+            )
             .slice(-1)[0] || null
       }
     },
     toggleMaximizeApp: (state, action: PayloadAction<string>) => {
       const appId = action.payload
+      if (!state.openApps.includes(appId)) return
       if (state.maximizedApps.includes(appId)) {
         state.maximizedApps = state.maximizedApps.filter((id) => id !== appId)
       } else {
@@ -90,6 +98,7 @@ export const dockSlice = createSlice({
       action: PayloadAction<{ appId: string; maximized: boolean }>
     ) => {
       const { appId, maximized } = action.payload
+      if (!state.openApps.includes(appId)) return
       if (maximized) {
         if (!state.maximizedApps.includes(appId)) {
           state.maximizedApps.push(appId)
@@ -100,6 +109,7 @@ export const dockSlice = createSlice({
     },
     focusApp: (state, action: PayloadAction<string>) => {
       const appId = action.payload
+      if (!state.openApps.includes(appId)) return
       state.focusedApp = appId
       state.minimizedApps = state.minimizedApps.filter((id) => id !== appId)
       state.windowOrder = state.windowOrder.filter((id) => id !== appId)

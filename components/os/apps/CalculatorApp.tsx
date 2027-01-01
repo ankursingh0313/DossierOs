@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react'
 import { useAppSelector } from '@/lib/hooks'
-import { COLOR_PACKAGES, getSurfacePackage } from '@/lib/themes/colorPackages'
+import { COLOR_PACKAGES, getSurfacePackage, getRgbTriplet } from '@/lib/themes/colorPackages'
 import { FaBackspace, FaHistory, FaTrash } from 'react-icons/fa'
 
 type Operator = '+' | '-' | '*' | '/' | '%'
@@ -24,18 +24,26 @@ function clampExpression(expr: string): string {
 
 function computeBinary(a: number, b: number, op: Operator): number | 'Error' {
   if (!Number.isFinite(a) || !Number.isFinite(b)) return 'Error'
+  let res: number
   switch (op) {
     case '+':
-      return a + b
+      res = a + b
+      break
     case '-':
-      return a - b
+      res = a - b
+      break
     case '*':
-      return a * b
+      res = a * b
+      break
     case '/':
-      return b === 0 ? 'Error' : a / b
+      if (b === 0) return 'Error'
+      res = a / b
+      break
     case '%':
-      return (a / 100) * b
+      res = (a / 100) * b
+      break
   }
+  return Number.isFinite(res) ? res : 'Error'
 }
 
 function formatNumber(value: number | 'Error'): string {
@@ -92,7 +100,7 @@ export default function CalculatorApp() {
 
   const theme = COLOR_PACKAGES[activeAccent]
   const surface = getSurfacePackage(activeMode)
-  const accentRgbClean = theme.rgb.replace(/[^\d,]/g, '')
+  const accentRgbClean = getRgbTriplet(theme.rgb)
 
   const pushHistory = useCallback((expr: string, res: string) => {
     if (res === 'Error') return
@@ -257,6 +265,7 @@ export default function CalculatorApp() {
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return
       if (e.key >= '0' && e.key <= '9') {
         e.preventDefault()
         handleDigit(e.key)
@@ -393,7 +402,7 @@ export default function CalculatorApp() {
             </div>
 
             {history.length > 0 && (
-              <div className="pt-1.5 mt-1 border-t border-white/[0.06] flex justify-end">
+              <div className={`pt-1.5 mt-1 border-t ${surface.borderSubtle} flex justify-end`}>
                 <button
                   type="button"
                   onClick={() => setHistory([])}

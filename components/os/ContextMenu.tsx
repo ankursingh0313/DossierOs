@@ -21,6 +21,8 @@ export default function ContextMenu() {
   const surface = getSurfacePackage(activeMode);
 
   useEffect(() => {
+    if (!isOpen) return;
+
     const handleGlobalContextMenu = (e: MouseEvent) => {
       e.preventDefault();
       dispatch(closeContextMenu());
@@ -30,31 +32,38 @@ export default function ContextMenu() {
       dispatch(closeContextMenu());
     };
 
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        dispatch(closeContextMenu());
+      }
+    };
+
     window.addEventListener('contextmenu', handleGlobalContextMenu);
     window.addEventListener('click', handleGlobalClick);
     window.addEventListener('scroll', handleGlobalClick, true);
+    window.addEventListener('keydown', handleKeyDown);
 
     return () => {
       window.removeEventListener('contextmenu', handleGlobalContextMenu);
       window.removeEventListener('click', handleGlobalClick);
       window.removeEventListener('scroll', handleGlobalClick, true);
+      window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [dispatch]);
+  }, [dispatch, isOpen]);
 
   if (!isOpen || items.length === 0) return null;
 
   const menuWidth = 208;
   const menuHeight = items.length * 40;
   const safeX =
-    typeof window !== 'undefined' && x + menuWidth > window.innerWidth
-      ? window.innerWidth - menuWidth - 8
+    typeof window !== 'undefined'
+      ? Math.max(8, Math.min(x, window.innerWidth - menuWidth - 8))
       : x;
   const safeY =
-    typeof window !== 'undefined' && y + menuHeight > window.innerHeight
-      ? window.innerHeight - menuHeight - 8
+    typeof window !== 'undefined'
+      ? Math.max(8, Math.min(y, window.innerHeight - menuHeight - 8))
       : y;
 
-  // Convert `bg-<color>-600` to a hover-only class `hover:bg-<color>-600`
   const hoverAccentBg = theme.primaryBg
     .split(/\s+/)
     .filter(Boolean)
@@ -63,6 +72,7 @@ export default function ContextMenu() {
 
   return (
     <div
+      role="menu"
       style={{ top: safeY, left: safeX }}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -80,6 +90,7 @@ export default function ContextMenu() {
             )}
             <button
               type="button"
+              role="menuitem"
               onClick={(e) => {
                 e.stopPropagation();
                 triggerMenuAction(item.id);

@@ -4,7 +4,11 @@ import { useState, useEffect } from 'react'
 import { useAppSelector } from '@/lib/hooks'
 import { COLOR_PACKAGES, getSurfacePackage } from '@/lib/themes/colorPackages'
 import type { WallpaperType } from '@/lib/features/themeSlice'
-import { loadAllCustomWallpapers } from '@/lib/themes/customWallpaper'
+import {
+  isSafeWallpaperDataUrl,
+  loadAllCustomWallpapers,
+} from '@/lib/themes/customWallpaper'
+import { useIsMounted } from '@/lib/hooks/useIsMounted'
 
 import GradientWallpaper from './wallpapers/GradientWallpaper'
 import GridWallpaper from './wallpapers/GridWallpaper'
@@ -18,28 +22,29 @@ import RippleWallpaper from './wallpapers/RippleWallpaper'
 import MosaicWallpaper from './wallpapers/MosaicWallpaper'
 
 export default function Wallpaper() {
-  const [isMounted, setIsMounted] = useState(false)
+  const isMounted = useIsMounted()
   const [customImages, setCustomImages] = useState<{
     defaultUrl: string | null
     lightUrl: string | null
   }>({ defaultUrl: null, lightUrl: null })
 
   useEffect(() => {
-    setIsMounted(true)
-    loadAllCustomWallpapers().then(setCustomImages)
+    let cancelled = false
 
-    const handleCustomWallpaperUpdated = () => {
-      loadAllCustomWallpapers().then(setCustomImages)
+    const syncCustomWallpapers = () => {
+      loadAllCustomWallpapers().then((next) => {
+        if (!cancelled) setCustomImages(next)
+      })
     }
-    window.addEventListener('dossieros:custom-wallpaper-updated', handleCustomWallpaperUpdated)
-    window.addEventListener('storage', handleCustomWallpaperUpdated)
+
+    syncCustomWallpapers()
+    window.addEventListener('dossieros:custom-wallpaper-updated', syncCustomWallpapers)
+    window.addEventListener('storage', syncCustomWallpapers)
 
     return () => {
-      window.removeEventListener(
-        'dossieros:custom-wallpaper-updated',
-        handleCustomWallpaperUpdated
-      )
-      window.removeEventListener('storage', handleCustomWallpaperUpdated)
+      cancelled = true
+      window.removeEventListener('dossieros:custom-wallpaper-updated', syncCustomWallpapers)
+      window.removeEventListener('storage', syncCustomWallpapers)
     }
   }, [])
 
@@ -61,13 +66,13 @@ export default function Wallpaper() {
     )
   }
 
-  if ((activeWallpaper as string) === 'custom') {
+  if (activeWallpaper === 'custom') {
     const resolvedImage =
       activeMode === 'light'
         ? customImages.lightUrl || customImages.defaultUrl
         : customImages.defaultUrl || customImages.lightUrl
 
-    if (resolvedImage) {
+    if (isSafeWallpaperDataUrl(resolvedImage)) {
       return (
         <div
           className="absolute inset-0 z-0 pointer-events-none bg-cover bg-center bg-no-repeat transition-all duration-300"

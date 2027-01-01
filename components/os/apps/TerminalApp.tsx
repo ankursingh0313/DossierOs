@@ -4,7 +4,8 @@ import React, { useState, useEffect, useRef } from 'react'
 import { useAppDispatch, useAppSelector } from '@/lib/hooks'
 import { openApp, closeApp, minimizeApp, toggleMaximizeApp } from '@/lib/features/dockSlice'
 import { setMode, toggleMode } from '@/lib/features/themeSlice'
-import { COLOR_PACKAGES, getSurfacePackage } from '@/lib/themes/colorPackages'
+import { COLOR_PACKAGES, getSurfacePackage, getRgbTriplet } from '@/lib/themes/colorPackages'
+import { VALID_APP_IDS, resolveAppId } from '@/lib/apps/appRegistry'
 
 interface TerminalLine {
   id: string
@@ -13,10 +14,14 @@ interface TerminalLine {
   content: string
 }
 
+const APP_LIST_LABEL = VALID_APP_IDS.join(', ')
+const MAX_LINES = 300
+const MAX_HISTORY = 100
+
 const SUDO_HELP_TEXT = `usage: sudo [-h | --help] [-h <subcommand>] <subcommand> [args]
 
 Privileged DossierOS commands:
-  open <app>           Open an app window (profile, email, github, available, apps, appearance, widgets)
+  open <app>           Open an app window (${APP_LIST_LABEL})
   close <app>          Close an open app window (or 'all' to close all)
   maximize [app]       Toggle fullscreen mode for [app] or currently focused app
   mode <dark|light>    Switch global OS theme mode (or 'toggle')
@@ -30,7 +35,7 @@ Help options:
 const SUBCOMMAND_HELP: Record<string, string> = {
   open: `sudo open <app>
   Launches a DossierOS application window.
-  Available apps: profile, email, github, available, apps, appearance, widgets`,
+  Available apps: ${APP_LIST_LABEL}`,
   close: `sudo close <app | all>
   Closes a running application window or 'all' open windows.`,
   maximize: `sudo maximize [app]
@@ -49,7 +54,7 @@ const GENERAL_HELP_TEXT = `DossierOS Shell — Available Commands:
   about              About Ankur & full-stack focus
   projects           List featured DossierOS projects
   skills             Show core technical stack
-  open <app>         Open an app (profile, email, github, available, apps, appearance, widgets)
+  open <app>         Open an app (${APP_LIST_LABEL})
   whoami             Print current user
   date               Print current date & time
   echo <text>        Print text to terminal
@@ -57,52 +62,47 @@ const GENERAL_HELP_TEXT = `DossierOS Shell — Available Commands:
 
 Tip: Use ↑ / ↓ arrow keys to cycle command history.`
 
-const VALID_APPS = ['profile', 'email', 'github', 'available', 'apps', 'appearance', 'widgets']
-
 export default function TerminalApp() {
   const dispatch = useAppDispatch()
   const { accent, mode, hydrated } = useAppSelector((state) => state.theme)
   const { focusedApp } = useAppSelector((state) => state.dock)
 
-  const [isMounted, setIsMounted] = useState(false)
   const [input, setInput] = useState('')
   const [history, setHistory] = useState<string[]>([])
   const [historyIndex, setHistoryIndex] = useState<number>(-1)
 
-  useEffect(() => {
-    setIsMounted(true)
-  }, [])
-
-  const activeAccent = isMounted && hydrated ? accent : 'blue'
-  const activeMode = isMounted && hydrated ? mode : 'dark'
+  const activeAccent = hydrated ? accent : 'blue'
+  const activeMode = hydrated ? mode : 'dark'
   const isLight = activeMode === 'light'
 
   const theme = COLOR_PACKAGES[activeAccent]
   const surface = getSurfacePackage(activeMode)
-  const accentRgbClean = theme.rgb.replace(/[^\d,]/g, '')
+  const accentRgbClean = getRgbTriplet(theme.rgb)
 
   const [lines, setLines] = useState<TerminalLine[]>([
     {
       id: 'welcome-1',
       type: 'info',
-      content:
-        "DossierOS Terminal v1.0.4 — Type 'help' or 'sudo -h' to get started.",
+      content: "DossierOS Terminal v1.0.4 — Type 'help' or 'sudo -h' to get started.",
     },
   ])
 
-  const bottomRef = useRef<HTMLDivElement>(null)
+  const containerRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const hasInteractedRef = useRef(false)
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+    if (!hasInteractedRef.current || !containerRef.current) return
+    containerRef.current.scrollTop = containerRef.current.scrollHeight
   }, [lines])
 
   const appendLines = (newLines: Omit<TerminalLine, 'id'>[]) => {
+    hasInteractedRef.current = true
     const stamped = newLines.map((line, idx) => ({
       ...line,
       id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
     }))
-    setLines((prev) => [...prev, ...stamped])
+    setLines((prev) => [...prev, ...stamped].slice(-MAX_LINES))
   }
 
   const handleSudo = (args: string[]) => {
@@ -152,12 +152,12 @@ export default function TerminalApp() {
 
     switch (first) {
       case 'open': {
-        const appId = args[1]?.toLowerCase()
-        if (!appId || !VALID_APPS.includes(appId)) {
+        const appId = resolveAppId(args[1])
+        if (!appId) {
           appendLines([
             {
               type: 'error',
-              content: `sudo open: specify a valid app (${VALID_APPS.join(', ')}).`,
+              content: `sudo open: specify a valid app (${APP_LIST_LABEL}).`,
             },
           ])
           return
@@ -170,18 +170,18 @@ export default function TerminalApp() {
       }
 
       case 'close': {
-        const target = args[1]?.toLowerCase()
-        if (!target) {
+        const rawTarget = args[1]?.trim()
+        if (!rawTarget) {
           appendLines([
             {
               type: 'error',
-              content: `sudo close: specify an app (${VALID_APPS.join(', ')}) or 'all'.`,
+              content: `sudo close: specify an app (${APP_LIST_LABEL}) or 'all'.`,
             },
           ])
           return
         }
-        if (target === 'all') {
-          VALID_APPS.forEach((appId) => {
+        if (rawTarget.toLowerCase() === 'all') {
+          VALID_APP_IDS.forEach((appId) => {
             if (appId !== 'terminal') dispatch(closeApp(appId))
           })
           appendLines([
@@ -189,24 +189,34 @@ export default function TerminalApp() {
           ])
           return
         }
-        if (!VALID_APPS.includes(target)) {
+        const appId = resolveAppId(rawTarget)
+        if (!appId) {
           appendLines([
-            { type: 'error', content: `sudo close: unknown app '${args[1]}'.` },
+            { type: 'error', content: `sudo close: unknown app '${rawTarget}'.` },
           ])
           return
         }
-        dispatch(closeApp(target))
+        dispatch(closeApp(appId))
         appendLines([
-          { type: 'success', content: `[sudo] Closed '${target}'.` },
+          { type: 'success', content: `[sudo] Closed '${appId}'.` },
         ])
         break
       }
 
       case 'maximize': {
-        const targetApp = args[1]?.toLowerCase() || focusedApp || 'terminal'
-        dispatch(toggleMaximizeApp(targetApp))
+        const candidate = args[1] ? resolveAppId(args[1]) : focusedApp || 'terminal'
+        if (!candidate) {
+          appendLines([
+            {
+              type: 'error',
+              content: `sudo maximize: unknown app '${args[1]}'. Valid apps: ${APP_LIST_LABEL}.`,
+            },
+          ])
+          return
+        }
+        dispatch(toggleMaximizeApp(candidate))
         appendLines([
-          { type: 'success', content: `[sudo] Toggled maximize on '${targetApp}'.` },
+          { type: 'success', content: `[sudo] Toggled maximize on '${candidate}'.` },
         ])
         break
       }
@@ -248,7 +258,7 @@ User: Ankur (Full-Stack Developer)
 Mode: ${activeMode}
 Accent: ${activeAccent} (${theme.rgb})
 Stack: React, Next.js, Node.js, WebRTC, PostgreSQL, MongoDB
-Shell: dossier-sh 1.0`,
+Shell: dossier-sh 1.0.4`,
           },
         ])
         break
@@ -284,12 +294,14 @@ Shell: dossier-sh 1.0`,
     }
 
     appendLines([{ type: 'input', prompt: promptLabel, content: trimmed }])
-    setHistory((prev) => [...prev, trimmed])
+    setHistory((prev) => [...prev, trimmed].slice(-MAX_HISTORY))
     setHistoryIndex(-1)
 
-    const parts = trimmed.split(/\s+/)
-    const cmd = parts[0].toLowerCase()
-    const args = parts.slice(1)
+    const firstSpace = trimmed.search(/\s/)
+    const cmdRaw = firstSpace === -1 ? trimmed : trimmed.slice(0, firstSpace)
+    const restRaw = firstSpace === -1 ? '' : trimmed.slice(firstSpace + 1).trimStart()
+    const cmd = cmdRaw.toLowerCase()
+    const args = restRaw ? restRaw.split(/\s+/) : []
 
     switch (cmd) {
       case 'clear':
@@ -340,12 +352,12 @@ Shell: dossier-sh 1.0`,
         break
 
       case 'open': {
-        const appId = args[0]?.toLowerCase()
-        if (!appId || !VALID_APPS.includes(appId)) {
+        const appId = resolveAppId(args[0])
+        if (!appId) {
           appendLines([
             {
               type: 'error',
-              content: `open: usage: open <${VALID_APPS.join(' | ')}>`,
+              content: `open: usage: open <${VALID_APP_IDS.join(' | ')}>`,
             },
           ])
           return
@@ -364,7 +376,7 @@ Shell: dossier-sh 1.0`,
         break
 
       case 'echo':
-        appendLines([{ type: 'output', content: args.join(' ') }])
+        appendLines([{ type: 'output', content: restRaw }])
         break
 
       case 'exit':
@@ -375,7 +387,7 @@ Shell: dossier-sh 1.0`,
         appendLines([
           {
             type: 'error',
-            content: `sh: command not found: ${parts[0]}. Type 'help' for available commands.`,
+            content: `sh: command not found: ${cmdRaw}. Type 'help' for available commands.`,
           },
         ])
     }
@@ -412,9 +424,17 @@ Shell: dossier-sh 1.0`,
     }
   }
 
+  const handleContainerClick = () => {
+    // Avoid stealing focus when the user is selecting output text
+    const selection = typeof window !== 'undefined' ? window.getSelection() : null
+    if (selection && selection.toString().length > 0) return
+    inputRef.current?.focus()
+  }
+
   return (
     <div
-      onClick={() => inputRef.current?.focus()}
+      ref={containerRef}
+      onClick={handleContainerClick}
       className={`h-full w-full overflow-y-auto font-mono text-xs sm:text-[13px] p-3.5 sm:p-5 select-text cursor-text transition-colors duration-200 ${
         isLight ? 'bg-slate-50 text-slate-800' : 'bg-[#070a0f] text-slate-200'
       }`}
@@ -424,10 +444,7 @@ Shell: dossier-sh 1.0`,
           if (line.type === 'input') {
             return (
               <div key={line.id} className="flex flex-wrap items-baseline gap-2">
-                <span
-                  className="font-semibold shrink-0"
-                  style={{ color: theme.rgb }}
-                >
+                <span className="font-semibold shrink-0" style={{ color: theme.rgb }}>
                   {line.prompt}
                 </span>
                 <span className={`${surface.textPrimary} break-all`}>
@@ -462,12 +479,8 @@ Shell: dossier-sh 1.0`,
           )
         })}
 
-        {/* Active Prompt Input Line */}
         <form onSubmit={handleSubmit} className="flex items-center gap-2 pt-0.5">
-          <span
-            className="font-semibold shrink-0"
-            style={{ color: theme.rgb }}
-          >
+          <span className="font-semibold shrink-0" style={{ color: theme.rgb }}>
             ankur@dossieros:~$
           </span>
           <input
@@ -489,8 +502,6 @@ Shell: dossier-sh 1.0`,
             }}
           />
         </form>
-
-        <div ref={bottomRef} />
       </div>
     </div>
   )

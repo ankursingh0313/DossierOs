@@ -42,10 +42,12 @@ const initialState: ThemeState = {
   hydrated: false,
 };
 
+export const THEME_STORAGE_KEY = 'os_theme_state';
+
 export const loadThemeState = (): Partial<ThemeState> | null => {
   if (typeof window === 'undefined') return null;
   try {
-    const saved = localStorage.getItem('os_theme_state');
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
     if (!saved) return null;
 
     const parsed = JSON.parse(saved);
@@ -73,13 +75,6 @@ export const loadThemeState = (): Partial<ThemeState> | null => {
   }
 };
 
-const saveThemeState = (state: ThemeState) => {
-  if (typeof window !== 'undefined') {
-    const { hydrated: _hydrated, ...persisted } = state;
-    localStorage.setItem('os_theme_state', JSON.stringify(persisted));
-  }
-};
-
 export const themeSlice = createSlice({
   name: 'theme',
   initialState,
@@ -90,19 +85,15 @@ export const themeSlice = createSlice({
     },
     setAccent: (state, action: PayloadAction<AccentColor>) => {
       state.accent = action.payload;
-      saveThemeState(state);
     },
     setMode: (state, action: PayloadAction<ThemeMode>) => {
       state.mode = action.payload;
-      saveThemeState(state);
     },
     toggleMode: (state) => {
       state.mode = state.mode === 'dark' ? 'light' : 'dark';
-      saveThemeState(state);
     },
     setWallpaper: (state, action: PayloadAction<WallpaperType>) => {
       state.wallpaper = action.payload;
-      saveThemeState(state);
     },
   },
 });

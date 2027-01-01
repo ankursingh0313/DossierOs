@@ -1,55 +1,36 @@
 "use client";
 
+import { useEffect } from "react";
 import { useContextMenu } from "@/lib/hooks/useContextMenu";
 import { useAppDispatch, useAppSelector } from "@/lib/hooks";
-import {
-    setWallpaper,
-    setAccent,
-    toggleMode,
-    setMode,
-} from "@/lib/features/themeSlice";
+import { toggleMode } from "@/lib/features/themeSlice";
 import {
     setGitHubLoading,
     setGitHubData,
     setGitHubError,
     type GitHubData,
 } from "@/lib/features/githubSlice";
+import { openApp } from "@/lib/features/dockSlice";
+import { getAppItem } from "@/lib/apps/appRegistry";
+import { renderAppContent } from "@/components/os/apps/appComponentRegistry";
+import { getWidgetRegistryItem } from "@/components/os/widgets/widgetRegistry";
 import Wallpaper from "@/components/os/Wallpaper";
 import Dock from "@/components/os/Dock";
 import DraggableWidget from "@/components/os/DraggableWidget";
-import ClockWidget from "@/components/os/widgets/ClockWidget";
-import MusicWidget from "@/components/os/widgets/MusicWidget";
-import GitWidget from "@/components/os/widgets/GitWidget";
 import Window from "@/components/os/Window";
-import IframeApp from "@/components/os/apps/IframeApp";
-import GitHubProfileApp from "@/components/os/apps/GitHubProfileApp";
-import AppearanceApp from "@/components/os/apps/AppearanceApp";
-import { openApp } from "@/lib/features/dockSlice";
-import { useEffect } from "react";
-import AllAppsView from "@/components/os/apps/AllAppsView";
-import EmailApp from "@/components/os/apps/EmailApp";
 import BootScreen from "@/components/os/BootScreen";
-import ProfileApp from "@/components/os/apps/ProfileApp";
 import CustomCursor from "@/components/os/CustomCursor";
-import TerminalApp from "@/components/os/apps/TerminalApp";
-import NotesWidget from "@/components/os/widgets/NotesWidget";
-import WidgetsApp from "@/components/os/apps/WidgetsApp";
-import TodoWidget from "@/components/os/widgets/TodoWidget";
-import CalculatorApp from "@/components/os/apps/CalculatorApp";
-import GitHubLanguageRadar from "@/components/os/widgets/GitHubLanguageRadar";
-import SystemInfo from "@/components/os/widgets/SystemInfo";
-import FileManagerApp from "@/components/os/apps/FileManagerApp";
-import ImageToolsApp from "@/components/os/apps/ImageToolsApp";
 
 export default function Home() {
     const dispatch = useAppDispatch();
     const { openApps } = useAppSelector((state) => state.dock);
     const { widgets } = useAppSelector((state) => state.widgets);
-    const githubState = useAppSelector((state) => state.github);
-    const githubData = githubState?.data ?? null;
+    const { data: githubData, loading: githubLoading, error: githubError } =
+        useAppSelector((state) => state.github);
 
+    // Single centralized initial GitHub fetch
     useEffect(() => {
-        if (githubData) return;
+        if (githubData || githubLoading || githubError) return;
 
         let cancelled = false;
         dispatch(setGitHubLoading());
@@ -74,19 +55,18 @@ export default function Home() {
         return () => {
             cancelled = true;
         };
-    }, [dispatch, githubData]);
+    }, [dispatch, githubData, githubLoading, githubError]);
 
-    // Context menu to test live theme & wallpaper switching
     const desktopMenu = useContextMenu([
         {
-          id: 'toggle-mode',
-          label: 'Toggle Dark/Light Mode',
-          onClick: () => dispatch(toggleMode()),
+            id: "toggle-mode",
+            label: "Toggle Dark/Light Mode",
+            onClick: () => dispatch(toggleMode()),
         },
         {
-            id: "apearance",
-            label: "Apearance",
-          dividerAbove: true,
+            id: "appearance",
+            label: "Appearance",
+            dividerAbove: true,
             onClick: () => dispatch(openApp("appearance")),
         },
         {
@@ -99,198 +79,54 @@ export default function Home() {
     return (
         <main
             {...desktopMenu}
-            className="w-screen h-screen overflow-hidden relative  text-white select-none flex flex-col justify-between"
+            className="w-screen h-screen overflow-hidden relative text-white select-none flex flex-col justify-between"
         >
             <BootScreen />
             <CustomCursor />
-            {/* Active Theme-Aware Wallpaper */}
             <Wallpaper />
 
-            {/* Draggable Desktop Widgets Layer - Render dynamically based on Redux state */}
+            {/* Desktop Widgets Layer (registry-driven) */}
             {Object.values(widgets).map((config) => {
                 if (!config.isOpen) return null;
+                const meta = getWidgetRegistryItem(config.id);
+                const WidgetComponent = meta.component;
 
-                switch (config.id) {
-                    case "clock":
-                        return (
-                            <DraggableWidget key="clock" id="clock">
-                                <ClockWidget />
-                            </DraggableWidget>
-                        );
-                    case "music":
-                        return (
-                            <DraggableWidget key="music" id="music">
-                                <MusicWidget />
-                            </DraggableWidget>
-                        );
-                    case "git":
-                        return (
-                            <DraggableWidget key="git" id="git">
-                                <GitWidget />
-                            </DraggableWidget>
-                        );
-                    case "gitLanguageRadar":
-                        return (
-                            <DraggableWidget key="gitLanguageRadar" id="gitLanguageRadar">
-                                <GitHubLanguageRadar />
-                            </DraggableWidget>
-                        );
-                    case "notes":
-                        return (
-                            <DraggableWidget key="notes" id="notes">
-                                <NotesWidget />
-                            </DraggableWidget>
-                        ); 
-                    case "todo":
-                        return (
-                            <DraggableWidget key="todo" id="todo">
-                                <TodoWidget />
-                            </DraggableWidget>
-                        );   
-                    case "system":
-                        return (
-                            <SystemInfo key="system" />
-                        ) 
-                    default:
-                        return null;
+                if (!meta.isDraggable) {
+                    return <WidgetComponent key={config.id} />;
                 }
+
+                return (
+                    <DraggableWidget key={config.id} id={config.id}>
+                        <WidgetComponent />
+                    </DraggableWidget>
+                );
             })}
-            {/* 🖥️ Dynamic Windows Layer */}
+
+            {/* Dynamic Windows Layer (registry-driven & lazy-loaded) */}
             {openApps.map((appId) => {
-                switch (appId) {
-                    case "widgets":
-                        return (
-                            <Window
-                                key="widgets"
-                                id="widgets"
-                                title="System Settings — Widgets"
-                                defaultWidth={550}
-                                defaultHeight={420}
-                            >
-                                <WidgetsApp />
-                            </Window>
-                        );
-                    case "github":
-                        return (
-                            <Window
-                                key="github"
-                                id="github"
-                                title="GitHub Explorer"
-                                defaultWidth={750}
-                                defaultHeight={500}
-                            >
-                                <GitHubProfileApp />
-                            </Window>
-                        );
-                    case "email":
-                        return (
-                            <Window
-                                key="email"
-                                id="email"
-                                title="Email Client"
-                                defaultWidth={600}
-                                defaultHeight={500}
-                            >
-                                <EmailApp />
-                            </Window>
-                        );
-                    case "available":
-                        return (
-                            <Window
-                                key="available"
-                                id="available"
-                                title="Available"
-                                defaultWidth={650}
-                                defaultHeight={450}
-                            >
-                                <IframeApp
-                                    src="https://available-six.vercel.app/"
-                                    title="Available"
-                                />
-                            </Window>
-                        );
-                    case "profile":
-                        return (
-                            <Window
-                                key="profile"
-                                id="profile"
-                                title="User Profile"
-                                defaultWidth={900}
-                                defaultHeight={400}
-                            >
-                                <ProfileApp />
-                            </Window>
-                        );
-                    case "apps":
-                        return (
-                            <AllAppsView key="apps" />
-                        );
-                    case "appearance":
-                        return (
-                            <Window
-                                key="appearance"
-                                id="appearance"
-                                title="System Settings — Appearance"
-                                defaultWidth={600}
-                                defaultHeight={450}
-                            >
-                                <AppearanceApp />
-                            </Window>
-                        );
-                    case 'terminal':
-                        return (
-                            <Window
-                            key="terminal"
-                            id="terminal"
-                            title="Terminal — ankur@dossieros"
-                            defaultWidth={740}
-                            defaultHeight={460}
-                            >
-                            <TerminalApp />
-                            </Window>
-                        )
-                    case 'calculator':
-                        return (
-                            <Window
-                            key="calculator"
-                            id="calculator"
-                            title="Calculator"
-                            defaultWidth={390}
-                            defaultHeight={540}
-                            >
-                            <CalculatorApp />
-                            </Window>
-                        )
-                    case 'drives':
-                        return (
-                            <Window
-                            key="drives"
-                            id="drives"
-                            title="Disk"
-                            defaultWidth={800}
-                            defaultHeight={600}
-                            >
-                            <FileManagerApp />
-                            </Window>
-                        )
-                    case 'imagePlus':
-                        return (
-                            <Window
-                            key="imagePlus"
-                            id="imagePlus"
-                            title="Image+"
-                            defaultWidth={800}
-                            defaultHeight={600}
-                            >
-                            <ImageToolsApp />
-                            </Window>
-                        )
-                    default:
-                        return null;
+                const app = getAppItem(appId);
+                if (!app) return null;
+
+                const content = renderAppContent(appId);
+                if (!content) return null;
+
+                if (app.isOverlay) {
+                    return <div key={appId}>{content}</div>;
                 }
+
+                return (
+                    <Window
+                        key={appId}
+                        id={appId}
+                        title={app.windowTitle}
+                        defaultWidth={app.defaultWidth}
+                        defaultHeight={app.defaultHeight}
+                    >
+                        {content}
+                    </Window>
+                );
             })}
 
-            {/* Bottom Center Floating Dock */}
             <Dock />
         </main>
     );
