@@ -59,17 +59,14 @@ export default function GitHubProfileApp() {
     const surface = getSurfacePackage(activeMode);
     const isFullscreen = maximizedApps.includes("github");
 
+    const reactId = React.useId();
+
     const [hoveredPoint, setHoveredPoint] = useState<{
         point: WeeklyPoint;
         xPct: number;
-        yPct: number;
     } | null>(null);
 
-    const [hoveredLang, setHoveredLang] = useState<{
-        lang: LanguagePoint;
-        x: number;
-        y: number;
-    } | null>(null);
+    const [hoveredLang, setHoveredLang] = useState<LanguagePoint | null>(null);
 
     const weeklyPoints = useMemo<WeeklyPoint[]>(() => {
         const weeks = data?.contributionCalendar?.weeks ?? [];
@@ -79,23 +76,22 @@ export default function GitHubProfileApp() {
                 0,
             );
             const firstDate = week.contributionDays[0]?.date;
-            const label = firstDate
-                ? new Date(firstDate).toLocaleDateString("en-US", {
-                      month: "short",
-                      day: "numeric",
-                  })
-                : `W${idx + 1}`;
+            let label = `W${idx + 1}`;
+            if (firstDate) {
+                const [y, m, d] = firstDate.split("-").map(Number);
+                if (y && m && d) {
+                    label = new Date(y, m - 1, d).toLocaleDateString("en-US", {
+                        month: "short",
+                        day: "numeric",
+                    });
+                }
+            }
             return { index: idx, label, total };
         });
     }, [data]);
 
     const languagePoints = useMemo<LanguagePoint[]>(() => {
-        const rawMap =
-            (
-                data as
-                    | (GitHubData & { languageUsage?: Record<string, number> })
-                    | null
-            )?.languageUsage ?? {};
+        const rawMap = data?.languageUsage ?? {};
 
         return Object.entries(rawMap)
             .filter(
@@ -209,9 +205,9 @@ export default function GitHubProfileApp() {
     const chartGeometry = useMemo(() => {
         const width = 320;
         const height = 200;
-        const padX = 0;
-        const padTop = 0;
-        const padBottom = 0;
+        const padX = 12;
+        const padTop = 14;
+        const padBottom = 18;
         const innerW = width - padX * 2;
         const innerH = height - padTop - padBottom;
 
@@ -283,7 +279,7 @@ export default function GitHubProfileApp() {
         : "bg-[#21262d] hover:bg-[#30363d] border-gray-700 text-gray-200";
     const repoHoverClass = isLight ? "hover:bg-slate-50" : "hover:bg-[#1f242c]";
 
-    if (loading || (!data && !error)) {
+    if (!data && (loading || !error)) {
         return (
             <div
                 className={`flex flex-col items-center justify-center h-full gap-3 py-20 ${shellBg}`}
@@ -301,7 +297,7 @@ export default function GitHubProfileApp() {
         );
     }
 
-    if (error || !data) {
+    if (error && !data) {
         return (
             <div
                 className={`flex flex-col items-center justify-center gap-3 h-full text-xs ${shellBg} p-6 ${
@@ -320,6 +316,8 @@ export default function GitHubProfileApp() {
         );
     }
 
+    if (!data) return null;
+
     const { user, contributionCalendar, repos } = data;
     const peakWeekly = Math.max(0, ...weeklyPoints.map((p) => p.total));
     const avgWeekly =
@@ -330,13 +328,9 @@ export default function GitHubProfileApp() {
               ).toFixed(1)
             : "0.0";
 
-    const totalRepoLanguages = languagePoints.reduce(
-        (sum, item) => sum + item.count,
-        0,
-    );
-
-    const gradientId = `contrib-grad-${activeAccent}`;
-    const spiderFillId = `spider-fill-${activeAccent}`;
+    const safeId = reactId.replace(/:/g, "");
+    const gradientId = `contrib-grad-${safeId}`;
+    const spiderFillId = `spider-fill-${safeId}`;
 
     return (
         <div
@@ -345,9 +339,13 @@ export default function GitHubProfileApp() {
             {/* Left Sidebar: Profile Card + Fullscreen Language Spider Graph */}
             <div className="flex flex-col w-full md:w-72 shrink-0 gap-4 overflow-y-auto pr-1">
                 <div className="relative">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                         src={user.avatar_url}
-                        alt={user.name}
+                        alt={user.name || user.login}
+                        onError={(e) => {
+                            e.currentTarget.style.visibility = "hidden";
+                        }}
                         className={`w-32 h-32 md:w-full md:h-auto aspect-square rounded-full border shadow-xl object-cover ${surface.border} ${
                             isLight ? "bg-slate-200" : "bg-gray-800"
                         }`}
@@ -362,13 +360,6 @@ export default function GitHubProfileApp() {
                     </h1>
                     <p className={`text-sm font-light ${surface.textMuted}`}>
                         {user.login} · he/him
-                    </p>
-                    <p
-                        className={`text-xs font-semibold mt-1 ${surface.textSecondary}`}
-                    >
-                        Full-stack software developer specializing in MERN
-                        stack, Web3 systems, and high-throughput backend
-                        architecture.
                     </p>
                 </div>
 
@@ -417,11 +408,11 @@ export default function GitHubProfileApp() {
                                         className="inline-block w-2 h-2 rounded-full mr-1.5"
                                         style={{
                                             backgroundColor:
-                                                hoveredLang.lang.color,
+                                                hoveredLang.color,
                                         }}
                                     />
-                                    <strong>{hoveredLang.lang.name}</strong>:{" "}
-                                    {hoveredLang.lang.count}
+                                    <strong>{hoveredLang.name}</strong>:{" "}
+                                    {hoveredLang.count}
                                 </div>
                             )}
 
@@ -507,18 +498,14 @@ export default function GitHubProfileApp() {
 
                                     {spiderGeometry.vertices.map((v) => {
                                         const active =
-                                            hoveredLang?.lang.name ===
+                                            hoveredLang?.name ===
                                             v.lang.name;
                                         return (
                                             <g
                                                 key={v.lang.name}
                                                 className="cursor-pointer"
                                                 onMouseEnter={() =>
-                                                    setHoveredLang({
-                                                        lang: v.lang,
-                                                        x: v.x,
-                                                        y: v.y,
-                                                    })
+                                                    setHoveredLang(v.lang)
                                                 }
                                             >
                                                 <circle
@@ -589,15 +576,14 @@ export default function GitHubProfileApp() {
                                 </span>
                                 <div className="flex items-center gap-2.5">
                                     <span className="font-mono">
-                                        {user.public_repos} Public + Private
-                                        Repos
+                                        {user.public_repos} Public Repos
                                     </span>
                                 </div>
                             </div>
 
                             {/* Scrollable Contribution Matrix Graph */}
                             <div
-                                className={`overflow-x-auto py-2 grid grid-cols-3 gap-0 p-2 rounded-sm border ${insetBg} ${surface.borderSubtle}`}
+                                className={`overflow-x-auto grid grid-cols-3 gap-0 p-2 rounded-sm border ${insetBg} ${surface.borderSubtle}`}
                             >
                                 {contributionCalendar.weeks.map(
                                     (week, wIndex) => (
@@ -610,10 +596,6 @@ export default function GitHubProfileApp() {
                                                     <div
                                                         key={dIndex}
                                                         className={`flex-1 rounded-sm ${cellBackingBg}`}
-                                                        style={{
-                                                            boxShadow:
-                                                                theme.rawPrimary,
-                                                        }}
                                                     >
                                                         <div
                                                             title={`${day.contributionCount} contributions on ${day.date}`}
@@ -722,7 +704,7 @@ export default function GitHubProfileApp() {
 
                                     <svg
                                         viewBox={`0 0 ${chartGeometry.width} ${chartGeometry.height}`}
-                                        preserveAspectRatio="none"
+                                        preserveAspectRatio="xMidYMid meet"
                                         className="w-full h-full block overflow-visible"
                                         onMouseLeave={() =>
                                             setHoveredPoint(null)
@@ -750,8 +732,8 @@ export default function GitHubProfileApp() {
                                         </defs>
 
                                         <line
-                                            x1="10"
-                                            x2={chartGeometry.width - 10}
+                                            x1="12"
+                                            x2={chartGeometry.width - 12}
                                             y1={chartGeometry.height - 18}
                                             y2={chartGeometry.height - 18}
                                             stroke={
@@ -762,8 +744,8 @@ export default function GitHubProfileApp() {
                                             strokeWidth="1"
                                         />
                                         <line
-                                            x1="10"
-                                            x2={chartGeometry.width - 10}
+                                            x1="12"
+                                            x2={chartGeometry.width - 12}
                                             y1="14"
                                             y2="14"
                                             stroke={
@@ -797,9 +779,10 @@ export default function GitHubProfileApp() {
                                             const colW =
                                                 chartGeometry.coords.length > 1
                                                     ? (chartGeometry.width -
-                                                          20) /
-                                                      chartGeometry.coords
-                                                          .length
+                                                          24) /
+                                                      (chartGeometry.coords
+                                                          .length -
+                                                          1)
                                                     : 12;
                                             const isHovered =
                                                 hoveredPoint?.point.index ===
@@ -839,10 +822,6 @@ export default function GitHubProfileApp() {
                                                                 xPct:
                                                                     (c.x /
                                                                         chartGeometry.width) *
-                                                                    100,
-                                                                yPct:
-                                                                    (c.y /
-                                                                        chartGeometry.height) *
                                                                     100,
                                                             })
                                                         }

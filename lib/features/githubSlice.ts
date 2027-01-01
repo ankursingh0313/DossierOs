@@ -40,6 +40,7 @@ export interface GitHubData {
   };
   contributionCalendar: ContributionCalendar;
   repos: Repository[];
+  languageUsage?: Record<string, number>;
 }
 
 interface GitHubState {

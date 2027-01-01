@@ -4,6 +4,8 @@ const DB_NAME = 'dossieros_custom_wallpapers_db'
 const STORE_NAME = 'wallpapers'
 const DB_VERSION = 1
 
+export const MAX_WALLPAPER_BYTES = 5 * 1024 * 1024 // 5 MB
+
 export const ALLOWED_IMAGE_MIME_TYPES = new Set([
   'image/gif',
   'image/png',
@@ -14,14 +16,27 @@ export const ALLOWED_IMAGE_MIME_TYPES = new Set([
 export const ALLOWED_IMAGE_EXTENSIONS = /\.(gif|png|jpe?g|webp)$/i
 
 export function isSupportedWallpaperFile(file: File): boolean {
-  const mimeOk = ALLOWED_IMAGE_MIME_TYPES.has(file.type.toLowerCase())
+  const mime = file.type.toLowerCase()
+  const mimeOk = ALLOWED_IMAGE_MIME_TYPES.has(mime)
   const extOk = ALLOWED_IMAGE_EXTENSIONS.test(file.name)
-  return mimeOk || extOk
+  // Require MIME to match if browser supplies one; fall back to extension only when MIME is empty
+  return mime ? mimeOk && extOk : extOk
 }
 
+export function isSafeWallpaperDataUrl(url: string | null | undefined): url is string {
+  if (!url || typeof url !== 'string') return false
+  if (/["'()\\]/.test(url)) return false
+  return /^data:image\/(gif|png|jpe?g|webp);base64,[A-Za-z0-9+/=]+$/i.test(url)
+}
+
+let dbPromise: Promise<IDBDatabase> | null = null
+
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (dbPromise) return dbPromise
+
+  dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     if (typeof window === 'undefined' || !('indexedDB' in window)) {
+      dbPromise = null
       reject(new Error('IndexedDB unavailable'))
       return
     }
@@ -32,9 +47,20 @@ function openDb(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_NAME)
       }
     }
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error ?? new Error('Failed to open IndexedDB'))
+    request.onsuccess = () => {
+      const db = request.result
+      db.onclose = () => {
+        dbPromise = null
+      }
+      resolve(db)
+    }
+    request.onerror = () => {
+      dbPromise = null
+      reject(request.error ?? new Error('Failed to open IndexedDB'))
+    }
   })
+
+  return dbPromise
 }
 
 export async function saveCustomWallpaper(
@@ -57,7 +83,8 @@ export async function getCustomWallpaper(
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readonly')
     const req = tx.objectStore(STORE_NAME).get(slot)
-    req.onsuccess = () => resolve(typeof req.result === 'string' ? req.result : null)
+    req.onsuccess = () =>
+      resolve(isSafeWallpaperDataUrl(req.result) ? req.result : null)
     req.onerror = () => reject(req.error ?? new Error('Failed to read wallpaper'))
   })
 }

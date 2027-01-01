@@ -14,6 +14,9 @@ export default function NotesWidget() {
   const [copied, setCopied] = useState(false)
   const [cleared, setCleared] = useState(false)
 
+  const copiedTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  const clearedTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+
   useEffect(() => {
     setIsMounted(true)
     try {
@@ -23,6 +26,10 @@ export default function NotesWidget() {
       }
     } catch {
       // Ignore storage access errors in restricted/private contexts
+    }
+    return () => {
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+      if (clearedTimerRef.current) clearTimeout(clearedTimerRef.current)
     }
   }, [])
 
@@ -44,7 +51,8 @@ export default function NotesWidget() {
       // Ignore storage errors
     }
     setCleared(true)
-    setTimeout(() => setCleared(false), 1200)
+    if (clearedTimerRef.current) clearTimeout(clearedTimerRef.current)
+    clearedTimerRef.current = setTimeout(() => setCleared(false), 1200)
   }
 
   const handleCopy = async () => {
@@ -52,7 +60,8 @@ export default function NotesWidget() {
     try {
       await navigator.clipboard.writeText(note)
       setCopied(true)
-      setTimeout(() => setCopied(false), 1400)
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+      copiedTimerRef.current = setTimeout(() => setCopied(false), 1400)
     } catch {
       // Fallback if clipboard API is unavailable
     }

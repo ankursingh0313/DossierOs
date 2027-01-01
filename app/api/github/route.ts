@@ -11,15 +11,53 @@ interface GraphQLRepositoryNode {
   isPrivate: boolean
 }
 
+interface ContributionDay {
+  color: string
+  contributionCount: number
+  date: string
+  weekday: number
+  opacity: number
+}
+
+interface ContributionWeek {
+  contributionDays: ContributionDay[]
+}
+
+interface ContributionCalendar {
+  totalContributions: number
+  weeks: ContributionWeek[]
+}
+
+function modifyContributionCalendar(calendar: ContributionCalendar) {
+  const counts = calendar.weeks.flatMap((week) =>
+    week.contributionDays.map((day) => day.contributionCount || 0)
+  )
+  const maxContributionInADay = counts.length > 0 ? Math.max(...counts) : 0
+
+  const modifiedWeeks = calendar.weeks.map((week) => ({
+    contributionDays: week.contributionDays.map((day) => ({
+      ...day,
+      opacity:
+        maxContributionInADay > 0
+          ? Math.max(0, Math.min(1, day.contributionCount / maxContributionInADay))
+          : 0,
+    })),
+  }))
+
+  return { ...calendar, weeks: modifiedWeeks }
+}
+
 export async function GET() {
   const token = process.env.GITHUB_TOKEN
   const username = 'ankursingh0313'
 
   if (!token) {
-    return NextResponse.json({ error: 'GitHub token is missing in environment variables' }, { status: 500 })
+    return NextResponse.json(
+      { error: 'GitHub token is missing in environment variables' },
+      { status: 500 }
+    )
   }
 
-  // Corrected GraphQL query using orderBy instead of sort
   const query = `
     query($username: String!) {
       user(login: $username) {
@@ -28,7 +66,7 @@ export async function GET() {
         avatarUrl
         bio
         url
-        publicRepos: repositories(first: 1) {
+        publicRepos: repositories(privacy: PUBLIC, first: 1) {
           totalCount
         }
         followers {
@@ -50,7 +88,7 @@ export async function GET() {
             }
           }
         }
-        repositories(orderBy: {field: UPDATED_AT, direction: DESC}, first: 100) {
+        repositories(privacy: PUBLIC, orderBy: {field: UPDATED_AT, direction: DESC}, first: 100) {
           nodes {
             id
             name
@@ -73,7 +111,7 @@ export async function GET() {
       headers: {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
-        'User-Agent': 'NextJS-Portfolio-OS',
+        'User-Agent': 'DossierOS-Portfolio',
       },
       body: JSON.stringify({
         query,
@@ -82,34 +120,57 @@ export async function GET() {
       cache: 'no-store',
     })
 
-    const result = await response.json()
-
-    if (result.errors) {
-      console.error('GitHub GraphQL Errors:', result.errors)
-      return NextResponse.json({ error: result.errors[0].message }, { status: 500 })
+    if (!response.ok) {
+      return NextResponse.json(
+        { error: `GitHub API returned HTTP ${response.status}` },
+        { status: response.status >= 500 ? 502 : response.status }
+      )
     }
 
-    const apiUser = result.data.user
-    const calendar = apiUser.contributionsCollection.contributionCalendar
-    const last4WeeksWeeks = calendar.weeks.slice(-12)
-    const modifiedCalendar = modifyContributionCalendar({ ...calendar, weeks: last4WeeksWeeks })
+    const result = await response.json().catch(() => null)
+
+    if (!result || result.errors) {
+      const msg = result?.errors?.[0]?.message || 'Unexpected GitHub API response'
+      console.error('GitHub GraphQL Errors:', result?.errors)
+      return NextResponse.json({ error: msg }, { status: 502 })
+    }
+
+    const apiUser = result.data?.user
+    if (!apiUser) {
+      return NextResponse.json({ error: 'GitHub user not found' }, { status: 404 })
+    }
+
+    const calendar: ContributionCalendar =
+      apiUser.contributionsCollection?.contributionCalendar ?? {
+        totalContributions: 0,
+        weeks: [],
+      }
+    const recentWeeks = calendar.weeks.slice(-12)
+    const modifiedCalendar = modifyContributionCalendar({
+      ...calendar,
+      weeks: recentWeeks,
+    })
+
+    const repoNodes: GraphQLRepositoryNode[] = Array.isArray(apiUser.repositories?.nodes)
+      ? apiUser.repositories.nodes
+      : []
 
     return NextResponse.json({
       user: {
-        name: apiUser.name,
+        name: apiUser.name || apiUser.login,
         login: apiUser.login,
         avatar_url: apiUser.avatarUrl,
         bio: apiUser.bio,
         html_url: apiUser.url,
-        public_repos: apiUser.publicRepos.totalCount,
-        followers: apiUser.followers.totalCount,
-        following: apiUser.following.totalCount,
+        public_repos: apiUser.publicRepos?.totalCount ?? repoNodes.length,
+        followers: apiUser.followers?.totalCount ?? 0,
+        following: apiUser.following?.totalCount ?? 0,
       },
       contributionCalendar: {
         totalContributions: calendar.totalContributions,
         weeks: modifiedCalendar.weeks,
       },
-      repos: apiUser.repositories.nodes.map((repo: GraphQLRepositoryNode) => ({
+      repos: repoNodes.map((repo) => ({
         id: repo.id,
         name: repo.name,
         description: repo.description,
@@ -118,49 +179,18 @@ export async function GET() {
         language: repo.primaryLanguage?.name || null,
         private: repo.isPrivate,
       })),
-      languageUsage: (apiUser.repositories?.nodes ?? []).reduce(
-        (acc: Record<string, number>, repo: GraphQLRepositoryNode) => {
-          const key = repo.primaryLanguage?.name?.trim();
-          if (key) {
-            acc[key] = (acc[key] ?? 0) + 1;
-          }
-          return acc;
-        }, {}
-      ),
+      languageUsage: repoNodes.reduce<Record<string, number>>((acc, repo) => {
+        const key = repo.primaryLanguage?.name?.trim()
+        if (key) {
+          acc[key] = (acc[key] ?? 0) + 1
+        }
+        return acc
+      }, {}),
     })
   } catch (error: unknown) {
-    const errorMessage = error instanceof Error ? error.message : 'An unknown error occurred'
+    const errorMessage =
+      error instanceof Error ? error.message : 'An unknown error occurred'
     console.error('API Route Catch Error:', errorMessage)
     return NextResponse.json({ error: errorMessage }, { status: 500 })
   }
-}
-
-
-interface ContributionDay {
-  color: string
-  contributionCount: number
-  date: string
-  weekday: number
-  opacity: number
-}
-
-interface ContributionWeek {
-  contributionDays: ContributionDay[]
-}
-
-interface ContributionCalendar {
-  totalContributions: number
-  weeks: ContributionWeek[]
-}   
-function modifyContributionCalendar(calendar: ContributionCalendar) {
-    const maxontributionInADay = Math.max(...calendar.weeks.flatMap(week => week.contributionDays.map(day => day.contributionCount)));
-const modifiedWeeks = calendar.weeks.map((week) => {
-    const modifiedContributionDays = week.contributionDays.map((day) => {
-        return { ...day, opacity: day.contributionCount / maxontributionInADay }; 
-    })
-    return { ...week, contributionDays: modifiedContributionDays }
-  })
-
-  return { ...calendar, weeks: modifiedWeeks }
-
 }

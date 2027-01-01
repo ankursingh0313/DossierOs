@@ -232,3 +232,11 @@ export const COLOR_PACKAGES: Record<AccentColor, ColorPackage> = {
     rgb: 'rgb(244, 63, 94)',
   },
 };
+
+export function getRgbTriplet(rgb: string): string {
+  return rgb.replace(/[^\d,]/g, '');
+}
+
+export function toRgba(rgb: string, alpha: number): string {
+  return `rgba(${getRgbTriplet(rgb)}, ${alpha})`;
+}

@@ -1,9 +1,9 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import React from 'react'
 import { useAppDispatch, useAppSelector } from '@/lib/hooks'
 import { toggleWidget, focusWidget, moveWidget } from '@/lib/features/widgetsSlice'
-import { COLOR_PACKAGES, getSurfacePackage } from '@/lib/themes/colorPackages'
+import { COLOR_PACKAGES, getSurfacePackage, toRgba } from '@/lib/themes/colorPackages'
 import { FaLayerGroup, FaUndo, FaPowerOff } from 'react-icons/fa'
 import {
   getWidgetRegistryItem,
@@ -11,37 +11,19 @@ import {
   WidgetRegistryItem,
 } from '../widgets/widgetRegistry'
 
-const NOTES_STORAGE_KEY = 'dossieros_scratchpad_note_v1'
-
 export default function WidgetsApp() {
   const dispatch = useAppDispatch()
   const { widgets } = useAppSelector((state) => state.widgets)
   const { data: githubData } = useAppSelector((state) => state.github)
   const { accent, mode, hydrated } = useAppSelector((state) => state.theme)
-  const [isMounted, setIsMounted] = useState(false)
-  const [savedNotePreview, setSavedNotePreview] = useState('')
 
-  useEffect(() => {
-    setIsMounted(true)
-    try {
-      const saved = window.localStorage.getItem(NOTES_STORAGE_KEY)
-      if (saved) {
-        setSavedNotePreview(saved.trim())
-      }
-    } catch {
-      // Ignore storage access issues
-    }
-  }, [widgets.notes?.isOpen])
-
-  const activeAccent = isMounted && hydrated ? accent : 'blue'
-  const activeMode = isMounted && hydrated ? mode : 'dark'
+  const activeAccent = hydrated ? accent : 'blue'
+  const activeMode = hydrated ? mode : 'dark'
   const isLight = activeMode === 'light'
 
   const theme = COLOR_PACKAGES[activeAccent]
   const surface = getSurfacePackage(activeMode)
-  const accentRgbClean = theme.rgb.replace(/[^\d,]/g, '')
 
-  // Merge registry widgets with slice state so newly added widgets like `notes` always appear
   const allWidgetIds = Array.from(
     new Set([...WIDGET_LIST.map((item) => item.id), ...Object.keys(widgets)])
   )
@@ -69,12 +51,7 @@ export default function WidgetsApp() {
     })
   }
 
-  const handleResetPosition = (
-    e: React.MouseEvent,
-    id: string,
-    meta: WidgetRegistryItem
-  ) => {
-    e.stopPropagation()
+  const handleResetPosition = (id: string, meta: WidgetRegistryItem) => {
     dispatch(
       moveWidget({
         id,
@@ -84,11 +61,6 @@ export default function WidgetsApp() {
         yRatio: meta.defaultPos.yRatio,
       })
     )
-  }
-
-  const handleBringToFront = (e: React.MouseEvent, id: string) => {
-    e.stopPropagation()
-    dispatch(focusWidget(id))
   }
 
   const previewBoxClass = isLight
@@ -110,9 +82,7 @@ export default function WidgetsApp() {
             ▶
           </span>
           <div className="flex flex-col min-w-0">
-            <span
-              className={`text-xs font-medium truncate ${surface.textPrimary}`}
-            >
+            <span className={`text-xs font-medium truncate ${surface.textPrimary}`}>
               {meta.previewTitle}
             </span>
             <span className={`text-[10px] truncate ${surface.textMuted}`}>
@@ -129,14 +99,10 @@ export default function WidgetsApp() {
         <div
           className={`w-full h-full px-3 py-2.5 rounded-lg border flex flex-col justify-center ${previewBoxClass}`}
         >
-          <span
-            className={`text-[10px] uppercase tracking-wider ${surface.textMuted}`}
-          >
+          <span className={`text-[10px] uppercase tracking-wider ${surface.textMuted}`}>
             {meta.previewSubtitle}
           </span>
-          <span
-            className={`text-xs font-mono mt-0.5 truncate ${surface.textPrimary}`}
-          >
+          <span className={`text-xs font-mono mt-0.5 truncate ${surface.textPrimary}`}>
             {typeof total === 'number'
               ? `${total.toLocaleString()} contributions`
               : meta.previewTitle}
@@ -145,20 +111,14 @@ export default function WidgetsApp() {
       )
     }
 
-    
-
     return (
       <div
         className={`w-full h-full px-3 py-2.5 rounded-lg border flex flex-col justify-center ${previewBoxClass}`}
       >
-        <span
-          className={`text-[10px] uppercase tracking-wider ${surface.textMuted}`}
-        >
+        <span className={`text-[10px] uppercase tracking-wider ${surface.textMuted}`}>
           {meta.previewSubtitle}
         </span>
-        <span
-          className={`text-sm font-mono font-semibold mt-0.5 truncate ${surface.textPrimary}`}
-        >
+        <span className={`text-sm font-mono font-semibold mt-0.5 truncate ${surface.textPrimary}`}>
           {meta.previewTitle}
         </span>
       </div>
@@ -170,15 +130,12 @@ export default function WidgetsApp() {
       className={`relative h-full overflow-y-auto overflow-x-hidden select-none transition-colors duration-200 ${surface.appBg} ${surface.textSecondary}`}
     >
       <div className="relative max-w-6xl mx-auto px-4 py-5 sm:px-7 sm:py-6 flex flex-col gap-5">
-        {/* Header & Bulk Actions */}
         <div
           className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4 ${surface.borderSubtle}`}
         >
           <div>
-            <h2
-              className={`text-lg sm:text-xl font-semibold tracking-tight mt-1 ${surface.textPrimary}`}
-            >
-              Desktop Widget
+            <h2 className={`text-lg sm:text-xl font-semibold tracking-tight mt-1 ${surface.textPrimary}`}>
+              Desktop Widgets
             </h2>
             <p className={`text-xs mt-0.5 ${surface.textMuted}`}>
               {activeCount} of {entries.length} floating widgets visible on your desktop.
@@ -207,7 +164,6 @@ export default function WidgetsApp() {
           )}
         </div>
 
-        {/* Uniform Width & Height Cards with Natural Wrapping */}
         <div className="flex flex-row flex-wrap items-center justify-center gap-3 pb-2">
           {entries.map(([id, config]) => {
             const meta = getWidgetRegistryItem(id)
@@ -215,13 +171,12 @@ export default function WidgetsApp() {
             return (
               <div
                 key={id}
-                onClick={() => dispatch(toggleWidget(id))}
-                className="w-[225px] h-[155px] rounded-xl border p-3 flex flex-col justify-between gap-2.5 cursor-pointer transition-colors shrink-0"
+                className="w-[225px] h-[155px] rounded-xl border p-3 flex flex-col justify-between gap-2.5 transition-colors shrink-0"
                 style={
                   config.isOpen
                     ? {
-                        backgroundColor: `rgba(${accentRgbClean}, ${isLight ? '0.12' : '0.08'})`,
-                        borderColor: `rgba(${accentRgbClean}, 0.45)`,
+                        backgroundColor: toRgba(theme.rgb, isLight ? 0.12 : 0.08),
+                        borderColor: toRgba(theme.rgb, 0.45),
                       }
                     : {
                         backgroundColor: isLight
@@ -233,44 +188,53 @@ export default function WidgetsApp() {
                       }
                 }
               >
-                {/* Fixed-Height Uniform Preview Box */}
-                <div className="flex-1 min-h-0 w-full">
+                <button
+                  type="button"
+                  onClick={() => dispatch(toggleWidget(id))}
+                  className="flex-1 min-h-0 w-full text-left cursor-pointer"
+                  aria-label={`${config.isOpen ? 'Hide' : 'Show'} ${meta.name}`}
+                >
                   {renderUniformPreview(id, meta)}
-                </div>
+                </button>
 
-                {/* Bottom Controls Bar */}
                 <div
                   className={`flex items-center justify-between gap-1.5 pt-2 border-t shrink-0 ${surface.borderSubtle}`}
                 >
-                  {meta.isDraggable && ( <>
-                  <button
-                    type="button"
-                    disabled={!config.isOpen}
-                    onClick={(e) => handleBringToFront(e, id)}
-                    title="Bring widget to front"
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-medium transition disabled:opacity-35 disabled:pointer-events-none cursor-pointer ${controlBtnClass}`}
-                  >
-                    <FaLayerGroup className="w-2.5 h-2.5" style={{ color: theme.rgb }} />
-                    <span>Front</span>
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    {meta.isDraggable && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={!config.isOpen}
+                          onClick={() => dispatch(focusWidget(id))}
+                          title="Bring widget to front"
+                          aria-label={`Bring ${meta.name} to front`}
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-medium transition disabled:opacity-35 disabled:pointer-events-none cursor-pointer ${controlBtnClass}`}
+                        >
+                          <FaLayerGroup className="w-2.5 h-2.5" style={{ color: theme.rgb }} />
+                          <span>Front</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleResetPosition(id, meta)}
+                          title="Reset widget position"
+                          aria-label={`Reset ${meta.name} position`}
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-medium transition cursor-pointer ${controlBtnClass}`}
+                        >
+                          <FaUndo className="w-2.5 h-2.5 opacity-75" />
+                          <span>Reset</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
 
                   <button
                     type="button"
-                    onClick={(e) => handleResetPosition(e, id, meta)}
-                    title="Reset widget position"
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-medium transition cursor-pointer ${controlBtnClass}`}
-                  >
-                    <FaUndo className="w-2.5 h-2.5 opacity-75" />
-                    <span>Reset</span>
-                  </button>
-                </>)}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      dispatch(toggleWidget(id))
-                    }}
+                    onClick={() => dispatch(toggleWidget(id))}
                     title={config.isOpen ? 'Hide widget' : 'Show widget'}
+                    aria-label={config.isOpen ? `Hide ${meta.name}` : `Show ${meta.name}`}
+                    aria-pressed={config.isOpen}
                     className={`inline-flex items-center justify-center w-6 h-6 rounded-lg transition cursor-pointer ${controlBtnClass}`}
                   >
                     <FaPowerOff className="w-2.5 h-2.5" />

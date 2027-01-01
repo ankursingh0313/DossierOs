@@ -82,11 +82,6 @@ function OdometerPair({ value, isLight }: OdometerPairProps) {
         height: `${DRUM_HEIGHT}px`,
       }}
     >
-      {/* Cylindrical top & bottom drum shading */}
-      <div
-        className={`pointer-events-none absolute inset-0 z-10 `}
-      />
-
       {/* Left Digit Drum */}
       <OdometerDigit char={chars[0]} />
 
@@ -104,12 +99,10 @@ function OdometerPair({ value, isLight }: OdometerPairProps) {
 }
 
 export default function ClockWidget() {
-  const { accent, mode, hydrated } = useAppSelector((state) => state.theme)
-  const activeAccent = hydrated ? accent : 'blue'
+  const { mode, hydrated } = useAppSelector((state) => state.theme)
   const activeMode = hydrated ? mode : 'dark'
   const isLight = activeMode === 'light'
 
-  const theme = COLOR_PACKAGES[activeAccent]
   const surface = getSurfacePackage(activeMode)
 
   const [time, setTime] = useState<Date | null>(null)
@@ -159,12 +152,17 @@ export default function ClockWidget() {
   }, [time])
 
   const tzAbbr = useMemo(() => {
-    if (!time) return ''
-    const parts = new Intl.DateTimeFormat([], {
-      timeZoneName: 'short',
-    }).formatToParts(time)
-    return parts.find((p) => p.type === 'timeZoneName')?.value ?? ''
-  }, [time])
+    if (!timeZone) return ''
+    try {
+      const parts = new Intl.DateTimeFormat([], {
+        timeZone,
+        timeZoneName: 'short',
+      }).formatToParts(new Date())
+      return parts.find((p) => p.type === 'timeZoneName')?.value ?? ''
+    } catch {
+      return ''
+    }
+  }, [timeZone])
 
   const locationLabel = time
     ? `${formatTimezoneLocation(timeZone)}${tzAbbr ? ` · ${tzAbbr}` : ''}`

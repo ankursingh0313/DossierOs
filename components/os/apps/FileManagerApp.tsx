@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { useAppSelector } from '@/lib/hooks'
-import { COLOR_PACKAGES, getSurfacePackage } from '@/lib/themes/colorPackages'
+import { COLOR_PACKAGES, getSurfacePackage, getRgbTriplet } from '@/lib/themes/colorPackages'
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
 import {
   FaFolder,
@@ -185,17 +185,37 @@ function formatNow(): string {
   })
 }
 
+const MAX_DOCX_XML_BYTES = 8 * 1024 * 1024 // 8 MB uncompressed safety limit
+
+function isSafeDownloadUrl(url: string): boolean {
+  if (url.startsWith('/')) return true
+  if (/^data:(application\/pdf|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document|text\/plain);base64,/i.test(url)) {
+    return true
+  }
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+  } catch {
+    return false
+  }
+}
+
 async function fetchFileBuffer(url: string, expectedLabel: string): Promise<ArrayBuffer> {
   if (url.startsWith('data:')) {
     const commaIdx = url.indexOf(',')
     if (commaIdx === -1) throw new Error('Invalid embedded file data.')
-    const base64 = url.slice(commaIdx + 1)
-    const binary = atob(base64)
-    const bytes = new Uint8Array(binary.length)
-    for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i)
+    const header = url.slice(0, commaIdx)
+    const payload = url.slice(commaIdx + 1)
+    if (/;base64$/i.test(header)) {
+      const binary = atob(payload)
+      const bytes = new Uint8Array(binary.length)
+      for (let i = 0; i < binary.length; i += 1) {
+        bytes[i] = binary.charCodeAt(i)
+      }
+      return bytes.buffer
     }
-    return bytes.buffer
+    const decoded = decodeURIComponent(payload)
+    return new TextEncoder().encode(decoded).buffer
   }
 
   const res = await fetch(url, { cache: 'no-store' })
@@ -213,9 +233,42 @@ async function fetchFileBuffer(url: string, expectedLabel: string): Promise<Arra
   return buffer
 }
 
+async function readStreamTextBounded(
+  stream: ReadableStream<Uint8Array>,
+  maxBytes: number
+): Promise<string> {
+  const reader = stream.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      if (!value) continue
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel('DOCX content exceeds safety limit').catch(() => {})
+        throw new Error('DOCX archive exceeds the maximum allowed uncompressed size.')
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+
+  const merged = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    merged.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return new TextDecoder('utf-8').decode(merged)
+}
+
 /**
  * Extracts word/document.xml from a .docx ZIP buffer using native browser APIs
- * (zero external dependencies).
+ * (zero external dependencies) with bounds and decompression size guards.
  */
 async function extractDocxXml(buffer: ArrayBuffer): Promise<string> {
   const bytes = new Uint8Array(buffer)
@@ -250,6 +303,9 @@ async function extractDocxXml(buffer: ArrayBuffer): Promise<string> {
     const commentLen = view.getUint16(ptr + 32, true)
     const localHeaderOffset = view.getUint32(ptr + 42, true)
 
+    if (ptr + 46 + fileNameLen > bytes.length) {
+      throw new Error('Corrupted DOCX directory entry.')
+    }
     const fileName = decoder.decode(bytes.subarray(ptr + 46, ptr + 46 + fileNameLen))
 
     if (fileName === 'word/document.xml') {
@@ -263,9 +319,18 @@ async function extractDocxXml(buffer: ArrayBuffer): Promise<string> {
       const localNameLen = view.getUint16(localHeaderOffset + 26, true)
       const localExtraLen = view.getUint16(localHeaderOffset + 28, true)
       const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen
-      const compressedSlice = bytes.slice(dataStart, dataStart + compressedSize)
+      const dataEnd = dataStart + compressedSize
+
+      if (dataStart < 0 || dataEnd < dataStart || dataEnd > bytes.length) {
+        throw new Error('Corrupted DOCX entry payload bounds.')
+      }
+
+      const compressedSlice = bytes.slice(dataStart, dataEnd)
 
       if (compressionMethod === 0) {
+        if (compressedSlice.byteLength > MAX_DOCX_XML_BYTES) {
+          throw new Error('DOCX document exceeds maximum allowed size.')
+        }
         return decoder.decode(compressedSlice)
       }
 
@@ -275,9 +340,15 @@ async function extractDocxXml(buffer: ArrayBuffer): Promise<string> {
         }
         const ds = new DecompressionStream('deflate-raw')
         const writer = ds.writable.getWriter()
-        writer.write(compressedSlice)
-        writer.close()
-        return await new Response(ds.readable).text()
+        const writePromise = writer
+          .write(compressedSlice)
+          .then(() => writer.close())
+          .catch((err) => writer.abort(err).catch(() => {}))
+        const [xml] = await Promise.all([
+          readStreamTextBounded(ds.readable, MAX_DOCX_XML_BYTES),
+          writePromise,
+        ])
+        return xml
       }
 
       throw new Error(`Unsupported DOCX compression method (${compressionMethod}).`)
@@ -464,6 +535,8 @@ function InlinePdfPreview({
   // Load PDF document
   useEffect(() => {
     let cancelled = false
+    let loadingTask: { destroy: () => Promise<void>; promise: Promise<PDFDocumentProxy> } | null =
+      null
 
     async function load() {
       setRendering(true)
@@ -478,12 +551,13 @@ function InlinePdfPreview({
         const buffer = await fetchFileBuffer(url, 'PDF')
         if (cancelled) return
 
-        const loadingTask = pdfjs.getDocument({
+        loadingTask = pdfjs.getDocument({
           data: new Uint8Array(buffer),
         })
         const doc = await loadingTask.promise
         if (cancelled) {
-          await doc.cleanup()
+          await doc.cleanup().catch(() => {})
+          await loadingTask.destroy().catch(() => {})
           return
         }
 
@@ -510,6 +584,9 @@ function InlinePdfPreview({
         pdfDocRef.current.cleanup().catch(() => {})
         pdfDocRef.current = null
       }
+      if (loadingTask) {
+        loadingTask.destroy().catch(() => {})
+      }
     }
   }, [url, reloadKey])
 
@@ -530,11 +607,16 @@ function InlinePdfPreview({
         renderTaskRef.current = null
       }
 
+      let page: Awaited<ReturnType<PDFDocumentProxy['getPage']>> | null = null
       try {
-        const page = await doc.getPage(pageNum)
+        page = await doc.getPage(pageNum)
         if (cancelled) return
 
         const baseViewport = page.getViewport({ scale: 1 })
+        if (!baseViewport.width || baseViewport.width <= 0) {
+          if (!cancelled) setRendering(false)
+          return
+        }
         const fitScale = Math.min(stageWidth, 820) / baseViewport.width
         const finalScale = fitScale * (zoom / 100)
         const viewport = page.getViewport({ scale: finalScale })
@@ -542,7 +624,10 @@ function InlinePdfPreview({
         const dpr =
           typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
         const ctx = canvas.getContext('2d')
-        if (!ctx) return
+        if (!ctx) {
+          if (!cancelled) setRendering(false)
+          return
+        }
 
         canvas.width = Math.floor(viewport.width * dpr)
         canvas.height = Math.floor(viewport.height * dpr)
@@ -568,6 +653,9 @@ function InlinePdfPreview({
           setError('Failed to render PDF page.')
           setRendering(false)
         }
+      } finally {
+        renderTaskRef.current = null
+        page?.cleanup()
       }
     }
 
@@ -577,6 +665,7 @@ function InlinePdfPreview({
       cancelled = true
       if (renderTaskRef.current) {
         renderTaskRef.current.cancel()
+        renderTaskRef.current = null
       }
     }
   }, [pageNum, numPages, zoom, stageWidth])
@@ -647,7 +736,7 @@ function InlinePdfPreview({
           >
             <FaUndo className="w-2.5 h-2.5" />
           </button>
-          {!url.startsWith('data:') && (
+          {!url.startsWith('data:') && isSafeDownloadUrl(url) && (
             <a
               href={url}
               target="_blank"
@@ -954,6 +1043,40 @@ function InlineDocxPreview({
 /* -------------------------------------------------------------------------- */
 /*                            Main File Manager App                           */
 /* -------------------------------------------------------------------------- */
+function sanitizeUserNodes(raw: unknown): FSNode[] {
+  if (!Array.isArray(raw)) return DEFAULT_USER_NODES
+  const valid: FSNode[] = []
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue
+    const n = entry as Partial<FSNode>
+    if (
+      typeof n.id !== 'string' ||
+      !n.id ||
+      typeof n.name !== 'string' ||
+      !n.name ||
+      (n.type !== 'folder' && n.type !== 'file')
+    ) {
+      continue
+    }
+    if (n.url !== undefined && (typeof n.url !== 'string' || !isSafeDownloadUrl(n.url))) {
+      continue
+    }
+    valid.push({
+      id: n.id,
+      drive: 'user',
+      parentId: typeof n.parentId === 'string' ? n.parentId : null,
+      name: n.name,
+      type: n.type,
+      ext: n.ext === 'txt' || n.ext === 'pdf' || n.ext === 'docx' ? n.ext : undefined,
+      content: typeof n.content === 'string' ? n.content : undefined,
+      url: typeof n.url === 'string' ? n.url : undefined,
+      size: typeof n.size === 'string' ? n.size : undefined,
+      updatedAt: typeof n.updatedAt === 'string' ? n.updatedAt : formatNow(),
+    })
+  }
+  return valid
+}
+
 export default function FileManagerApp() {
   const { accent, mode, hydrated } = useAppSelector((state) => state.theme)
   const [isMounted, setIsMounted] = useState(false)
@@ -1032,8 +1155,8 @@ export default function FileManagerApp() {
       if (saved) {
         const parsed = JSON.parse(saved)
         if (Array.isArray(parsed)) {
-          loadedUserNodes = parsed
-          setUserNodes(parsed)
+          loadedUserNodes = sanitizeUserNodes(parsed)
+          setUserNodes(loadedUserNodes)
         }
       }
     } catch {
@@ -1067,20 +1190,37 @@ export default function FileManagerApp() {
     return () => window.removeEventListener(FILE_MANAGER_OPEN_EVENT, handleExternalOpen)
   }, [navigateToNodeId, userNodes])
 
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const userNodesRef = useRef<FSNode[]>(userNodes)
+
+  useEffect(() => {
+    userNodesRef.current = userNodes
+  }, [userNodes])
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    }
+  }, [])
+
+  const showToast = useCallback((msg: string) => {
+    setStatusMsg(msg)
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = setTimeout(() => {
+      setStatusMsg(null)
+      toastTimerRef.current = null
+    }, 2600)
+  }, [])
+
   // Persist User Drive changes
   useEffect(() => {
     if (!isMounted) return
     try {
       localStorage.setItem(USER_DRIVE_STORAGE_KEY, JSON.stringify(userNodes))
     } catch {
-      // Ignore quota errors
+      showToast('Warning: browser storage is full — latest changes may not persist.')
     }
-  }, [userNodes, isMounted])
-
-  const showToast = (msg: string) => {
-    setStatusMsg(msg)
-    setTimeout(() => setStatusMsg(null), 2600)
-  }
+  }, [userNodes, isMounted, showToast])
 
   const activeAccent = isMounted && hydrated ? accent : 'blue'
   const activeMode = isMounted && hydrated ? mode : 'dark'
@@ -1088,7 +1228,7 @@ export default function FileManagerApp() {
 
   const theme = COLOR_PACKAGES[activeAccent]
   const surface = getSurfacePackage(activeMode)
-  const accentRgbClean = theme.rgb.replace(/[^\d,]/g, '')
+  const accentRgbClean = getRgbTriplet(theme.rgb)
 
   const isReadOnly = activeDrive === 'admin'
   const driveNodes = activeDrive === 'admin' ? ADMIN_DRIVE_NODES : userNodes
@@ -1107,11 +1247,13 @@ export default function FileManagerApp() {
     Math.round((userDriveUsedBytes / MAX_USER_DRIVE_BYTES) * 100)
   )
 
-  // Build breadcrumb trail from root to currentFolderId
+  // Build breadcrumb trail from root to currentFolderId (cycle-safe)
   const breadcrumbs = useMemo(() => {
     const trail: FSNode[] = []
+    const visited = new Set<string>()
     let cursor = currentFolderId
-    while (cursor) {
+    while (cursor && !visited.has(cursor)) {
+      visited.add(cursor)
       const found = driveNodes.find((n) => n.id === cursor)
       if (!found) break
       trail.unshift(found)
@@ -1186,10 +1328,11 @@ export default function FileManagerApp() {
       return
     }
 
+    const uid = `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
     const newNode: FSNode =
       creatingType === 'folder'
         ? {
-            id: `user-${Date.now()}`,
+            id: uid,
             drive: 'user',
             parentId: currentFolderId,
             name: finalName,
@@ -1197,7 +1340,7 @@ export default function FileManagerApp() {
             updatedAt: formatNow(),
           }
         : {
-            id: `user-${Date.now()}`,
+            id: uid,
             drive: 'user',
             parentId: currentFolderId,
             name: finalName,
@@ -1225,12 +1368,14 @@ export default function FileManagerApp() {
     showToast(`Created ${finalName}`)
   }
 
-  // Upload .txt, .pdf, or .docx into User Drive (with strict quota check)
+  // Upload .txt, .pdf, or .docx into User Drive (with pure quota & duplicate checks)
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (isReadOnly) return
     const files = Array.from(e.target.files || [])
     e.target.value = ''
     if (files.length === 0) return
+
+    const targetFolderId = currentFolderId
 
     files.forEach((file) => {
       const ext = getExtension(file.name)
@@ -1248,12 +1393,26 @@ export default function FileManagerApp() {
       }
 
       const reader = new FileReader()
+      reader.onerror = () => {
+        showToast(`Failed to read ${file.name}.`)
+      }
       reader.onload = () => {
         const result = typeof reader.result === 'string' ? reader.result : ''
+        const latestNodes = userNodesRef.current
+        const duplicate = latestNodes.some(
+          (n) =>
+            n.parentId === targetFolderId &&
+            n.name.toLowerCase() === file.name.toLowerCase()
+        )
+        if (duplicate) {
+          showToast(`"${file.name}" already exists in this folder.`)
+          return
+        }
+
         const uploadedNode: FSNode = {
           id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           drive: 'user',
-          parentId: currentFolderId,
+          parentId: targetFolderId,
           name: file.name,
           type: 'file',
           ext,
@@ -1263,22 +1422,16 @@ export default function FileManagerApp() {
           updatedAt: formatNow(),
         }
 
-        let blocked = false
-        setUserNodes((prev) => {
-          const next = [...prev, uploadedNode]
-          const nextSize = new Blob([JSON.stringify(next)]).size
-          if (nextSize > MAX_USER_DRIVE_BYTES) {
-            blocked = true
-            return prev
-          }
-          return next
-        })
-
-        if (blocked) {
+        const next = [...latestNodes, uploadedNode]
+        const nextSize = new Blob([JSON.stringify(next)]).size
+        if (nextSize > MAX_USER_DRIVE_BYTES) {
           showToast('Not enough space on User Drive. Delete files to free space.')
-        } else {
-          showToast(`Uploaded ${file.name}`)
+          return
         }
+
+        userNodesRef.current = next
+        setUserNodes(next)
+        showToast(`Uploaded ${file.name}`)
       }
 
       if (ext === 'txt') {
@@ -1312,7 +1465,7 @@ export default function FileManagerApp() {
 
   // Rename item in User Drive
   const handleConfirmRename = (node: FSNode) => {
-    if (isReadOnly) return
+    if (isReadOnly || renamingId !== node.id) return
     const trimmed = renameValue.trim()
     if (!trimmed) {
       setRenamingId(null)
@@ -1321,13 +1474,25 @@ export default function FileManagerApp() {
 
     let finalName = trimmed
     if (node.type === 'file' && node.ext) {
+      const hasDotExt = /\.[a-z0-9]+$/i.test(trimmed)
       const newExt = getExtension(trimmed)
-      if (!newExt) {
+      if (!hasDotExt) {
         finalName = `${trimmed}.${node.ext}`
       } else if (newExt !== node.ext) {
         showToast(`Keep .${node.ext} extension`)
         return
       }
+    }
+
+    const duplicate = userNodes.some(
+      (n) =>
+        n.id !== node.id &&
+        n.parentId === node.parentId &&
+        n.name.toLowerCase() === finalName.toLowerCase()
+    )
+    if (duplicate) {
+      showToast('An item with that name already exists.')
+      return
     }
 
     setUserNodes((prev) =>
@@ -1345,23 +1510,29 @@ export default function FileManagerApp() {
   // Delete file or folder (recursively) in User Drive
   const handleDeleteNode = (node: FSNode) => {
     if (isReadOnly) return
-    const idsToDelete = new Set<string>([node.id])
-
-    if (node.type === 'folder') {
-      let added = true
-      while (added) {
-        added = false
-        for (const item of userNodes) {
-          if (item.parentId && idsToDelete.has(item.parentId) && !idsToDelete.has(item.id)) {
-            idsToDelete.add(item.id)
-            added = true
+    const collectDeletedIds = (nodes: FSNode[]) => {
+      const ids = new Set<string>([node.id])
+      if (node.type === 'folder') {
+        let added = true
+        while (added) {
+          added = false
+          for (const item of nodes) {
+            if (item.parentId && ids.has(item.parentId) && !ids.has(item.id)) {
+              ids.add(item.id)
+              added = true
+            }
           }
         }
       }
+      return ids
     }
 
-    setUserNodes((prev) => prev.filter((n) => !idsToDelete.has(n.id)))
-    if (selectedFile && idsToDelete.has(selectedFile.id)) {
+    const deletedNow = collectDeletedIds(userNodesRef.current)
+    setUserNodes((prev) => {
+      const ids = collectDeletedIds(prev)
+      return prev.filter((n) => !ids.has(n.id))
+    })
+    if (selectedFile && deletedNow.has(selectedFile.id)) {
       closePreview()
     }
     showToast(`Deleted ${node.name}`)
@@ -1378,11 +1549,13 @@ export default function FileManagerApp() {
       setTimeout(() => URL.revokeObjectURL(url), 1000)
       return
     }
-    if (file.url) {
+    if (file.url && isSafeDownloadUrl(file.url)) {
       const a = document.createElement('a')
       a.href = file.url
       a.download = file.name
       a.click()
+    } else if (file.url) {
+      showToast('Blocked unsafe download URL.')
     }
   }
 

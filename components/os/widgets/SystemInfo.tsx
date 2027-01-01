@@ -211,7 +211,7 @@ export default function SystemInfo() {
     }
   }, [isMounted])
 
-  // Live FPS counter (sampled once per second)
+  // Live FPS counter (sampled once per second, paused when tab is hidden)
   useEffect(() => {
     if (!isMounted) return
     let frameCount = 0
@@ -229,8 +229,30 @@ export default function SystemInfo() {
       rafId = requestAnimationFrame(tick)
     }
 
-    rafId = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(rafId)
+    const startLoop = () => {
+      if (rafId || document.hidden) return
+      frameCount = 0
+      lastTime = performance.now()
+      rafId = requestAnimationFrame(tick)
+    }
+
+    const stopLoop = () => {
+      if (!rafId) return
+      cancelAnimationFrame(rafId)
+      rafId = 0
+    }
+
+    const handleVisibility = () => {
+      if (document.hidden) stopLoop()
+      else startLoop()
+    }
+
+    startLoop()
+    document.addEventListener('visibilitychange', handleVisibility)
+    return () => {
+      stopLoop()
+      document.removeEventListener('visibilitychange', handleVisibility)
+    }
   }, [isMounted])
 
   // Session uptime + JS Heap usage (updated every second)

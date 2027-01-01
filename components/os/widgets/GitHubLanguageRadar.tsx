@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useMemo, useEffect } from 'react'
+import React, { useState, useMemo, useEffect, useId } from 'react'
 import { useAppDispatch, useAppSelector } from '@/lib/hooks'
 import {
   setGitHubLoading,
@@ -8,12 +8,7 @@ import {
   setGitHubError,
   type GitHubData,
 } from '@/lib/features/githubSlice'
-import { openApp } from '@/lib/features/dockSlice'
-import { COLOR_PACKAGES, getSurfacePackage } from '@/lib/themes/colorPackages'
-import { IoMdRefresh } from 'react-icons/io'
-import { MdArrowOutward } from 'react-icons/md'
-import { TbChartRadar } from 'react-icons/tb'
-import { AiOutlineRadarChart } from 'react-icons/ai'
+import { COLOR_PACKAGES, getSurfacePackage, getRgbTriplet } from '@/lib/themes/colorPackages'
 
 const LANGUAGE_COLORS: Record<string, string> = {
   Python: '#3572A5',
@@ -56,6 +51,7 @@ export default function GitHubLanguageRadar({
 
   const [isMounted, setIsMounted] = useState(false)
   const [hoveredLang, setHoveredLang] = useState<LanguagePoint | null>(null)
+  const reactId = useId()
 
   useEffect(() => {
     setIsMounted(true)
@@ -67,7 +63,7 @@ export default function GitHubLanguageRadar({
 
   const theme = COLOR_PACKAGES[activeAccent]
   const surface = getSurfacePackage(activeMode)
-  const accentRgbClean = theme.rgb.replace(/[^\d,]/g, '')
+  const accentRgbClean = getRgbTriplet(theme.rgb)
 
   const fetchGitHubStats = async () => {
     if (loading) return
@@ -83,18 +79,8 @@ export default function GitHubLanguageRadar({
     }
   }
 
-  // Hydrate GitHub data automatically if the widget mounts before GitHub app was opened
-  useEffect(() => {
-    if (isMounted && !data && !loading && !error) {
-      fetchGitHubStats()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isMounted, data, loading, error])
-
   const languagePoints = useMemo<LanguagePoint[]>(() => {
-    const rawMap =
-      (data as (GitHubData & { languageUsage?: Record<string, number> }) | null)
-        ?.languageUsage ?? {}
+    const rawMap = data?.languageUsage ?? {}
 
     return Object.entries(rawMap)
       .filter(([name, count]) => Boolean(name?.trim()) && Number(count) > 0)
@@ -200,25 +186,22 @@ export default function GitHubLanguageRadar({
   }, [languagePoints, maxLanguages])
 
   const totalReposCount = languagePoints.reduce((sum, l) => sum + l.count, 0)
-  const spiderFillId = `widget-spider-fill-${activeAccent}`
+  const spiderFillId = `widget-spider-fill-${reactId.replace(/:/g, '')}`
 
-  const cardBg = isLight
-    ? 'bg-white/80 border-slate-200/90 shadow-lg'
-    : 'bg-[#12161f]/80 border-white/10 shadow-xl'
   const innerInsetBg = isLight
     ? 'bg-slate-100/10 border-slate-200/70'
     : 'bg-black/20 border-white/[0.07]'
 
   return (
     <div
-      className={`w-[280px] rounded-2xl backdrop-blur-xl p-0 flex flex-col gap-1 select-none transition-colors duration-200 ${surface.textPrimary} overflow-hidden`}
+      className={`w-[280px] rounded-2xl backdrop-blur-xl p-0 flex flex-col gap-1 select-none transition-colors duration-200 ${surface.textPrimary} overflow-hidden ${className}`}
       style={{
         boxShadow: `0 12px 28px -8px rgba(0, 0, 0, ${isLight ? '0.12' : '0.45'}), 0 0 20px -4px rgba(${accentRgbClean}, 0.14)`,
       }}
     >
       {/* Header */}
-      <div className="flex items-center text-[11px] px-4 pt-2 font-mono truncate ${surface.textMuted} justify-between">
-        <div>{languagePoints.length} languages </div>
+      <div className={`flex items-center text-[11px] px-4 pt-2 font-mono truncate justify-between ${surface.textMuted}`}>
+        <div>{languagePoints.length} languages</div>
         <div>{totalReposCount} repos</div>
       </div>
       {/* Spider Chart Canvas */}
